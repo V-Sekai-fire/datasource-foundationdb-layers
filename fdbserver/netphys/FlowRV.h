@@ -315,6 +315,16 @@ struct FlowRV {
 	}
 
 	// OP-FP (opcode 0x53): all F/D arithmetic, convert, compare, sign-inject, classify and move ops.
+	// One OP-FP instruction whose fields a translated block decoded once at load; the same path as stepWord.
+	StepR stepOpFpDecoded(uint32_t ins, uint32_t rd, uint32_t f3, uint32_t rs1, uint32_t rs2, uint32_t f7) {
+		StepR result = stepOpFp(ins, rd, f3, rs1, rs2, f7);
+		if (result != OK)
+			return result;
+		pc += 4;
+		x[0] = 0;
+		instrs++;
+		return OK;
+	}
 	StepR stepOpFp(uint32_t ins, uint32_t rd, uint32_t f3, uint32_t rs1, uint32_t rs2, uint32_t f7) {
 		uint32_t funct5 = f7 >> 2;
 		bool isDouble = (f7 & 1) != 0; // fmt: 00 single, 01 double

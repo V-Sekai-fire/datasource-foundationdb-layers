@@ -294,10 +294,30 @@ inline std::string translateElf(std::vector<uint8_t> const& elf, TranslateOption
 }
 
 // --- evaluation ---------------------------------------------------------------------------------------------
+enum StepKind : uint8_t { STEP_WORD, STEP_COMPRESSED, STEP_OP_FP };
+// An op literal with its fields decoded at load, so the hot FP ops skip stepWord's decode and dispatch.
 struct Step {
-	uint32_t word;
-	uint8_t length;
+	uint32_t word = 0;
+	uint8_t length = 4;
+	StepKind kind = STEP_WORD;
+	uint8_t rd = 0, f3 = 0, rs1 = 0, rs2 = 0, f7 = 0;
 };
+inline Step makeStep(uint32_t word, uint8_t length) {
+	Step step;
+	step.word = word;
+	step.length = length;
+	if (length == 2)
+		step.kind = STEP_COMPRESSED;
+	else if ((word & 0x7f) == 0x53) {
+		step.kind = STEP_OP_FP;
+		step.rd = (word >> 7) & 0x1f;
+		step.f3 = (word >> 12) & 7;
+		step.rs1 = (word >> 15) & 0x1f;
+		step.rs2 = (word >> 20) & 0x1f;
+		step.f7 = (word >> 25) & 0x7f;
+	}
+	return step;
+}
 constexpr int32_t NO_BLOCK = -1;
 // Successors are resolved to block indices at load, so only an indirect jump looks a pc up.
 struct Block {
@@ -358,7 +378,8 @@ struct KanrenWorld {
 				auto const& arguments = bodyLiteral.arguments;
 				bool isLast = literalIndex + 1 == rule.body.size();
 				if (bodyLiteral.predicate == "rv" && !isLast) {
-					steps.push_back({ (uint32_t)constantValue(arguments[0]), (uint8_t)arguments[0].constant.size() });
+					steps.push_back(
+					    makeStep((uint32_t)constantValue(arguments[0]), (uint8_t)arguments[0].constant.size()));
 					continue;
 				}
 				if (!isLast)
@@ -372,7 +393,7 @@ struct KanrenWorld {
 					block.control = CONTROL_HALT;
 					continue;
 				}
-				block.last = { (uint32_t)constantValue(arguments[0]), (uint8_t)arguments[0].constant.size() };
+				block.last = makeStep((uint32_t)constantValue(arguments[0]), (uint8_t)arguments[0].constant.size());
 				block.lastPc = constantValue(arguments[1]);
 				if (bodyLiteral.predicate == "jump") {
 					block.control = CONTROL_JUMP;
@@ -408,7 +429,14 @@ struct KanrenWorld {
 	}
 
 	static FlowRV::StepR execute(FlowRV& machine, Step step) {
-		return step.length == 2 ? machine.stepCompressed(step.word) : machine.stepWord(step.word);
+		switch (step.kind) {
+		case STEP_COMPRESSED:
+			return machine.stepCompressed(step.word);
+		case STEP_OP_FP:
+			return machine.stepOpFpDecoded(step.word, step.rd, step.f3, step.rs1, step.rs2, step.f7);
+		default:
+			return machine.stepWord(step.word);
+		}
 	}
 
 	FlowRV::RunR runSlice(FlowRV& machine, IIoDriver& io, uint64_t maxInstructions) {
