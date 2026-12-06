@@ -187,7 +187,6 @@ inline ByteString serializeRule(Rule const& p_rule) {
 	return serialized;
 }
 
-
 // --- bindings + the `extensionOf` builtin --------------------------------------------------------
 inline std::optional<ByteString> resolveTerm(Term const& term, Bindings const& bindings) {
 	if (!term.isVariable)
