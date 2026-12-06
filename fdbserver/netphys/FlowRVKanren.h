@@ -308,7 +308,11 @@ inline Step makeStep(uint32_t word, uint8_t length) {
 	step.length = length;
 	if (length == 2)
 		step.kind = STEP_COMPRESSED;
-	else if ((word & 0x7f) == 0x53) {
+	else if ((word & 0x7f) == 0x63) { // a branch ends its block; only its fields are read
+		step.f3 = (word >> 12) & 7;
+		step.rs1 = (word >> 15) & 0x1f;
+		step.rs2 = (word >> 20) & 0x1f;
+	} else if ((word & 0x7f) == 0x53) {
 		step.kind = STEP_OP_FP;
 		step.rd = (word >> 7) & 0x1f;
 		step.f3 = (word >> 12) & 7;
@@ -505,12 +509,19 @@ struct KanrenWorld {
 				gateCount++;
 				break;
 			case CONTROL_BRANCH: {
-				if (execute(machine, block.last) != FlowRV::OK) {
-					result = fault(machine);
-					stop = true;
-					break;
+				bool taken;
+				if (block.last.length == 4) { // the guard on decoded fields; FlowRV's branchTaken
+					Step const& last = block.last;
+					taken = FlowRV::branchTaken(last.f3, machine.x[last.rs1], machine.x[last.rs2]);
+					machine.instrs++;
+				} else {
+					if (execute(machine, block.last) != FlowRV::OK) {
+						result = fault(machine);
+						stop = true;
+						break;
+					}
+					taken = machine.pc != block.lastPc + block.last.length;
 				}
-				bool taken = machine.pc != block.lastPc + block.last.length;
 				machine.pc = taken ? block.target : block.fallen;
 				current = taken ? block.targetBlock : block.fallenBlock;
 				gateCount += 3; // the op, the guard that holds, the guard that fails

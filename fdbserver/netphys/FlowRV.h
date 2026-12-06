@@ -315,6 +315,24 @@ struct FlowRV {
 	}
 
 	// OP-FP (opcode 0x53): all F/D arithmetic, convert, compare, sign-inject, classify and move ops.
+	static bool branchTaken(uint32_t f3, int64_t a, int64_t b) {
+		switch (f3) {
+		case 0:
+			return a == b;
+		case 1:
+			return a != b;
+		case 4:
+			return a < b;
+		case 5:
+			return a >= b;
+		case 6:
+			return (uint64_t)a < (uint64_t)b;
+		case 7:
+			return (uint64_t)a >= (uint64_t)b;
+		default:
+			return false;
+		}
+	}
 	// One OP-FP instruction whose fields a translated block decoded once at load; the same path as stepWord.
 	StepR stepOpFpDecoded(uint32_t ins, uint32_t rd, uint32_t f3, uint32_t rs1, uint32_t rs2, uint32_t f7) {
 		StepR result = stepOpFp(ins, rd, f3, rs1, rs2, f7);
@@ -495,31 +513,10 @@ struct FlowRV {
 			x[rd] = pc + 4;
 			next = t;
 		} break;
-		case 0x63: {
-			bool tk = false;
-			switch (f3) {
-			case 0:
-				tk = (a == b);
-				break;
-			case 1:
-				tk = (a != b);
-				break;
-			case 4:
-				tk = (a < b);
-				break;
-			case 5:
-				tk = (a >= b);
-				break;
-			case 6:
-				tk = ((uint64_t)a < (uint64_t)b);
-				break;
-			case 7:
-				tk = ((uint64_t)a >= (uint64_t)b);
-				break;
-			}
-			if (tk)
+		case 0x63:
+			if (branchTaken(f3, a, b))
 				next = pc + immB;
-		} break;
+			break;
 		case 0x03: {
 			uint64_t ad = a + immI;
 			int w = (f3 & 3) == 0 ? 1 : (f3 & 3) == 1 ? 2 : (f3 & 3) == 2 ? 4 : 8; // LB/LH/LW/LD + U variants
