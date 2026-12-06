@@ -140,6 +140,16 @@ struct MemTxn {
 		reads.try_emplace(key, value);
 		co_return value.has_value() ? std::optional<netphys::ByteString>(*value) : std::optional<netphys::ByteString>{};
 	}
+	// Stored rows only: no caller reads a range it wrote in the same attempt.
+	Sync<netphys::RangeResult> getRange(netphys::ByteView p_begin, netphys::ByteView p_end, int p_limit) {
+		netphys::RangeResult rows;
+		for (auto row = store->lower_bound(std::string(p_begin));
+		     row != store->end() && row->first < p_end && (int)rows.size() < p_limit;
+		     ++row) {
+			rows.push_back(netphys::KeyValue{ row->first, row->second });
+		}
+		co_return rows;
+	}
 	void set(netphys::ByteView p_key, netphys::ByteView p_value) {
 		buffered[std::string(p_key)] = std::string(p_value);
 	}

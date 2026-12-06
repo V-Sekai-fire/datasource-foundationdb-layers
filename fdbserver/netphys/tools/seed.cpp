@@ -7,6 +7,7 @@
 #include "foundationdb/fdb_c.h"
 
 #include "fdbserver/netphys/NetphysKeys.h" // the shared authority-key codecs
+#include "fdbserver/netphys/NetphysMetricsSink.h" // the gauge sink rows and their REBAC grant
 #include "fdbserver/netphys/NetphysMorton.h" // Stage F: the Z-order island placement code
 #include "fdbserver/netphys/RelEngine.h" // the shared FDB string-tuple codec (encodeTuple)
 #include "fdbserver/netphys/Sha256.h" // the shared SHA-256
@@ -88,6 +89,45 @@ int main(int argc, char** argv) {
 	check(fdb_setup_network(), "setup_network");
 	std::thread net([]() { fdb_run_network(); });
 	check(fdb_create_database(clusterFile, &g_db), "create_db");
+
+	// SEED_METRICS_SINK=<file> writes only the gauge sink and a may_read grant for SEED_METRICS_NODE_ID, then
+	// stops. The file holds "url=<collector>" and "resource.<attribute>=<value>" lines. Values, the push key
+	// among them, go to the store and never to output.
+	if (const char* sinkPath = getenv("SEED_METRICS_SINK")) {
+		uint64_t node = strtoull(getenv("SEED_METRICS_NODE_ID") ? getenv("SEED_METRICS_NODE_ID") : "0", nullptr, 10);
+		std::ifstream sinkFile(sinkPath);
+		netphys::MetricsSink sink;
+		for (std::string line; std::getline(sinkFile, line);) {
+			size_t equals = line.find('=');
+			if (equals == std::string::npos)
+				continue;
+			std::string name = line.substr(0, equals), value = line.substr(equals + 1);
+			if (name == "url")
+				sink.url = value;
+			else if (name.rfind("resource.", 0) == 0)
+				sink.resource.emplace_back(name.substr(9), value);
+		}
+		if (node == 0 || sink.url.empty()) {
+			fprintf(stderr, "seed: SEED_METRICS_SINK needs a url line and SEED_METRICS_NODE_ID above 0\n");
+			return 1;
+		}
+		doTxn([&](FDBTransaction* tr) {
+			std::string prefix = netphys::metricsSinkResourcePrefix(), end = netphys::releng::strinc(prefix);
+			fdb_transaction_clear_range(
+			    tr, (const uint8_t*)prefix.data(), (int)prefix.size(), (const uint8_t*)end.data(), (int)end.size());
+			for (auto const& write : netphys::metricsSinkWrites(sink))
+				setKV(tr, write.first, write.second);
+			for (auto const& write : netphys::metricsSinkGrantWrites(node))
+				setKV(tr, write.first, write.second);
+		});
+		printf("seeded metrics sink: url and %zu resource attributes:", sink.resource.size());
+		for (auto const& attribute : sink.resource)
+			printf(" %s", attribute.first.c_str());
+		printf("; may_read granted to %s\n", netphys::metricsSinkSubject(node).c_str());
+		fdb_stop_network();
+		net.join();
+		return 0;
+	}
 
 	// 1. read the guest ELF, content-address it.
 	std::ifstream in(elfPath, std::ios::binary);

@@ -77,17 +77,6 @@ jobs:
             timeout 60 result-netphysd/bin/netphysd 2>&1 | tee netphysd.log
           grep -q 'serving WebTransport' netphysd.log
 
-      - name: netphysd writes a gauge record to NETPHYSD_METRICS_FILE
-        run: |
-          state="$RUNNER_TEMP/netphysd-gauges"
-          mkdir -p "$state"
-          head -c 32 /dev/urandom | base64 -w0 > "$state/ca-seed.b64"
-          NETPHYSD_METRICS_FILE="$state/gauges.pb" NETPHYSD_METRICS_SECONDS=1 \
-            NETPHYSD_RUN_SECONDS=3 NETPHYSD_CLUSTER_FILE="$state/absent.cluster" \
-            NETPHYSD_CERT_DIR="$state" NETPHYSD_CA_SEED_FILE="$state/ca-seed.b64" \
-            timeout 60 result-netphysd/bin/netphysd > /dev/null 2>&1 || true
-          python3 fdbserver/netphys/tools/post_metrics_file.py "$state/gauges.pb" --dry
-
       - name: netphysd takes its node id from NETPHYSD_MACHINE_ID
         run: |
           state="$RUNNER_TEMP/netphysd-machine-id"
@@ -179,12 +168,10 @@ jobs:
       - name: drive_spin_proof (a drive sleeps while its transaction is in flight, with a datagram queued)
         run: result-tools/bin/drive_spin_proof
 
-      - name: server_gauges_proof (a minute of known ticks gives the expected gauges in a valid record)
-        run: |
-          result-tools/bin/server_gauges_proof check gauges.pb
-          OTEL_RESOURCE_ATTRIBUTES=service.name=netphysd python3 fdbserver/netphys/tools/post_metrics_file.py gauges.pb --dry
+      - name: server_gauges_proof (known ticks give the expected gauges; a granted node posts them byte for byte)
+        run: result-tools/bin/server_gauges_proof check
 
-      - name: server_gauges_proof control (a planted aggregation that drops the step max must be caught)
+      - name: server_gauges_proof control (a dropped step max is caught; a node with no grant sends nothing)
         run: result-tools/bin/server_gauges_proof control
 
       - name: Build the bring-up binaries (.#seed, .#netphys-wtclient) and start each

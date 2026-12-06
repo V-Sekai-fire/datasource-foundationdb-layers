@@ -1,11 +1,21 @@
 // server_gauges_proof — a minute of known ticks on a fixed clock gives the expected gauges in a valid record.
 //
-//   server_gauges_proof check [record-file]  aggregate, encode, decode strictly, compare; write the framed record
-//   server_gauges_proof control              a planted aggregation that drops the step max must be caught
+//   server_gauges_proof check [body-file]  aggregate, encode, decode strictly, compare; post through REBAC
+//                                          to a loopback stub, which must receive the body byte for byte
+//   server_gauges_proof control            a planted aggregation that drops the step max must be caught, and
+//                                          a node with no may_read grant must not connect at all
 //
 // The decoder accepts only the field numbers and wire types of opentelemetry-proto's ScopeMetrics, so a
-// record that the collector would misread fails here. Header-only; links nothing.
+// record that the collector would misread fails here.
+#include "fdbserver/netphys/NetphysMetricsPost.h"
 #include "fdbserver/netphys/NetphysServerGauges.h"
+#include "fdbserver/netphys/tools/MemTxn.h"
+
+#include <arpa/inet.h>
+#include <atomic>
+#include <chrono>
+#include <netinet/in.h>
+#include <thread>
 
 #include <cmath>
 #include <cstdio>
@@ -154,7 +164,7 @@ bool decodeRecord(std::string const& p_record, std::string& p_scope, std::map<st
 					return false;
 				}
 			}
-			if (!metric.ok || pointCount != 1 || name.empty() || p_points.count(name))
+			if (!metric.ok || pointCount != 1 || name.empty() || p_points.contains(name))
 				return false;
 			p_points[name] = point;
 			break;
@@ -252,6 +262,128 @@ int checkEmptyWindow() {
 	return zero ? 0 : 1;
 }
 
+constexpr char FAKE_KEY[] = "fake-push-key-0123";
+constexpr uint64_t GRANTED_NODE = 7;
+constexpr uint64_t UNGRANTED_NODE = 8;
+
+// One loopback HTTP listener that answers 200 and keeps what it was sent.
+struct StubCollector {
+	int listenFd = -1;
+	uint16_t port = 0;
+	std::atomic<int> connections{ 0 };
+	std::string received;
+	std::thread server;
+
+	bool open() {
+		listenFd = socket(AF_INET, SOCK_STREAM, 0);
+		sockaddr_in address{};
+		address.sin_family = AF_INET;
+		address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		socklen_t length = sizeof address;
+		if (bind(listenFd, (sockaddr*)&address, sizeof address) != 0 || listen(listenFd, 4) != 0 ||
+		    getsockname(listenFd, (sockaddr*)&address, &length) != 0)
+			return false;
+		port = ntohs(address.sin_port);
+		server = std::thread([this]() {
+			pollfd waiting{ listenFd, POLLIN, 0 };
+			if (::poll(&waiting, 1, 2000) <= 0)
+				return;
+			int client = accept(listenFd, nullptr, nullptr);
+			connections++;
+			char buffer[4096];
+			for (;;) {
+				size_t headerEnd = received.find("\r\n\r\n");
+				if (headerEnd != std::string::npos) {
+					size_t at = received.find("Content-Length: ");
+					size_t want = at == std::string::npos ? 0 : (size_t)atol(received.c_str() + at + 16);
+					if (received.size() >= headerEnd + 4 + want)
+						break;
+				}
+				ssize_t got = recv(client, buffer, sizeof buffer, 0);
+				if (got <= 0)
+					break;
+				received.append(buffer, (size_t)got);
+			}
+			char const reply[] = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+			send(client, reply, sizeof reply - 1, MSG_NOSIGNAL);
+			close(client);
+		});
+		return true;
+	}
+	void finish() {
+		if (server.joinable())
+			server.join();
+		close(listenFd);
+	}
+};
+
+uint64_t monotonicUs() {
+	return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
+	           std::chrono::steady_clock::now().time_since_epoch())
+	    .count();
+}
+
+std::map<std::string, std::string> sinkStore(uint16_t p_port) {
+	std::map<std::string, std::string> store;
+	netphys::MetricsSink sink;
+	sink.url = "http://127.0.0.1:" + std::to_string(p_port);
+	sink.resource = { { "push_key", FAKE_KEY }, { "service.name", "netphysd" } };
+	for (auto const& write : netphys::metricsSinkWrites(sink))
+		store[write.first] = write.second;
+	for (auto const& write : netphys::metricsSinkGrantWrites(GRANTED_NODE))
+		store[write.first] = write.second;
+	return store;
+}
+
+// Returns the failures; r_body is what netphysd would post.
+int postThroughStub(uint64_t p_nodeId, std::string const& p_record, bool p_expectPost, std::string* r_body) {
+	StubCollector stub;
+	if (!stub.open()) {
+		std::printf("FAIL cannot open the stub collector\n");
+		return 1;
+	}
+	std::map<std::string, std::string> store = sinkStore(stub.port);
+	netphys::MetricsPost post;
+	bool started = false;
+	{
+		MemTxn txn{ &store };
+		started = valueOr(netphys::startMetricsPost(txn, p_nodeId, p_record, post, monotonicUs(), 2000000), false);
+	}
+	while (started && post.poll(monotonicUs()) != netphys::MetricsPost::State::DONE &&
+	       post.current() != netphys::MetricsPost::State::FAILED)
+		usleep(1000);
+	stub.finish();
+	int failures = 0;
+	if (!p_expectPost) {
+		bool silent = !started && stub.connections == 0;
+		std::printf("%s node %llu without the grant opened %d connections\n",
+		            silent ? "ok  " : "FAIL",
+		            (unsigned long long)p_nodeId,
+		            stub.connections.load());
+		return silent ? 0 : 1;
+	}
+	netphys::MetricsSink sink;
+	{
+		MemTxn txn{ &store };
+		sink = valueOr(netphys::loadMetricsSink(txn, p_nodeId), std::optional<netphys::MetricsSink>{})
+		           .value_or(netphys::MetricsSink{});
+	}
+	std::string body = netphys::encodeMetricsExportRequest(sink, p_record);
+	if (r_body)
+		*r_body = body;
+	size_t headerEnd = stub.received.find("\r\n\r\n");
+	std::string head = stub.received.substr(0, headerEnd);
+	std::string got = headerEnd == std::string::npos ? "" : stub.received.substr(headerEnd + 4);
+	bool delivered = post.current() == netphys::MetricsPost::State::DONE && post.status() == 200;
+	bool identical = got == body && body.find(FAKE_KEY) != std::string::npos;
+	bool headClean = head.rfind("POST /v1/metrics HTTP/1.1\r\n", 0) == 0 && head.find(FAKE_KEY) == std::string::npos;
+	std::printf("%s post through REBAC delivered with status %d\n", delivered ? "ok  " : "FAIL", post.status());
+	std::printf("%s stub received the %zu-byte body byte for byte\n", identical ? "ok  " : "FAIL", body.size());
+	std::printf("%s the key is in the body only, not the request line or headers\n", headClean ? "ok  " : "FAIL");
+	failures += (delivered ? 0 : 1) + (identical ? 0 : 1) + (headClean ? 0 : 1);
+	return failures;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -259,10 +391,11 @@ int main(int argc, char** argv) {
 	if (mode == "check") {
 		std::string record;
 		int failures = checkSummary(aMinuteOfKnownTicks(), &record) + checkEmptyWindow();
+		std::string body;
+		failures += postThroughStub(GRANTED_NODE, record, true, &body);
 		if (argc > 2) {
 			FILE* file = std::fopen(argv[2], "wb");
-			std::string framed = netphys::frameRecord(record);
-			if (!file || std::fwrite(framed.data(), 1, framed.size(), file) != framed.size()) {
+			if (!file || std::fwrite(body.data(), 1, body.size(), file) != body.size()) {
 				std::printf("FAIL cannot write %s\n", argv[2]);
 				failures++;
 			}
@@ -275,13 +408,17 @@ int main(int argc, char** argv) {
 	if (mode == "control") {
 		netphys::ServerGaugeSummary planted = aMinuteOfKnownTicks();
 		planted.stepMaxMs = planted.stepMeanMs; // the planted aggregation: max dropped, mean reported in its place
-		int failures = checkSummary(planted, nullptr);
-		bool caught = failures == 1;
+		bool caught = checkSummary(planted, nullptr) == 1;
 		std::printf("RESULT: %s control, planted dropped step max %s\n",
 		            caught ? "PASS" : "FAIL",
 		            caught ? "caught" : "not caught");
-		return caught ? 0 : 1;
+		std::string record = netphys::encodeServerGaugeRecord(aMinuteOfKnownTicks());
+		bool silent = postThroughStub(UNGRANTED_NODE, record, false, nullptr) == 0;
+		std::printf("RESULT: %s control, node without the may_read grant %s\n",
+		            silent ? "PASS" : "FAIL",
+		            silent ? "sent nothing" : "posted");
+		return caught && silent ? 0 : 1;
 	}
-	std::fprintf(stderr, "usage: server_gauges_proof check [record-file] | control\n");
+	std::fprintf(stderr, "usage: server_gauges_proof check [body-file] | control\n");
 	return 2;
 }

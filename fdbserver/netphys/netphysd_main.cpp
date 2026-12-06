@@ -32,6 +32,7 @@
 #include "fdbserver/netphys/NetphysMerge.h" // Stage D: the predictive merge/split broad-phase (pure)
 #include "fdbserver/netphys/NetphysMorton.h" // Stage F: the Z-order island placement key
 #include "fdbserver/netphys/NetphysRoute.h" // Stage F: node-endpoint + placement directory reads
+#include "fdbserver/netphys/NetphysMetricsPost.h"
 #include "fdbserver/netphys/NetphysServerGauges.h"
 #include "fdbserver/netphys/NetphysSnapshot.h"
 #include "fdbserver/netphys/NetphysWire.h"
@@ -795,10 +796,13 @@ int main(int argc, char** argv) {
 	    atoi(envOr("NETPHYSD_MTLS", "1").c_str()); // 1 == mutual TLS; 0 == browser-facing (pin-only)
 	int runSeconds = atoi(envOr("NETPHYSD_RUN_SECONDS", "0").c_str()); // 0 == until SIGINT/SIGTERM
 	int debugLog = atoi(envOr("NETPHYSD_DEBUG", "0").c_str()); // 1 == verbose per-tick sim log; off in prod
-	// Unset: no gauges are written. A sidecar posts and removes the file, so the push key never reaches this host.
-	const std::string metricsFile = envOr("NETPHYSD_METRICS_FILE", "");
-	const uint64_t metricsPeriodUs =
-	    strtoull(envOr("NETPHYSD_METRICS_SECONDS", "60").c_str(), nullptr, 10) * 1000000ull;
+	// Where the gauges go is store data (NetphysMetricsSink.h); without a may_read grant nothing is sent.
+	uint64_t metricsPeriodUs = strtoull(envOr("NETPHYSD_METRICS_SECONDS", "60").c_str(), nullptr, 10) * 1000000ull;
+	if (metricsPeriodUs == 0)
+		metricsPeriodUs = 60000000ull;
+	netphys::MetricsPost metricsPost;
+	if (!metricsPost.loadRoots(envOr("SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt")))
+		std::fprintf(stderr, "netphysd: no CA bundle at SSL_CERT_FILE; gauges go only to a loopback http sink\n");
 	if (hashPort == 0)
 		hashPort = (uint16_t)(port + 1);
 	signal(SIGINT, onSignal);
@@ -1601,19 +1605,23 @@ int main(int argc, char** argv) {
 	             (unsigned)port,
 	             islands.size(),
 	             ioDriver.fd());
-	// One whole record per open-append-close, so a sidecar can rename the file between records.
-	auto writeGauges = [&]() {
+	// A post still in flight when the next minute closes is dropped: no retry queue.
+	auto postGauges = [&]() {
 		int64_t awakeCubes = 0;
 		for (std::pair<const uint32_t, Island>& entry : islands)
 			awakeCubes += entry.second.lastAwake;
 		netphys::ServerGaugeSummary summary =
 		    gauges.close(ioDriver.now_us(), unixNano(), awakeCubes, (int64_t)peers.size());
-		std::string framed = netphys::frameRecord(netphys::encodeServerGaugeRecord(summary));
-		FILE* file = std::fopen(metricsFile.c_str(), "ab");
-		if (!file || std::fwrite(framed.data(), 1, framed.size(), file) != framed.size())
-			std::fprintf(stderr, "netphysd: cannot append gauges to NETPHYSD_METRICS_FILE %s\n", metricsFile.c_str());
-		if (file)
-			std::fclose(file);
+		FDBTransaction* sinkTransaction = freshTxn();
+		FdbCTxn sinkTxn{ sinkTransaction };
+		CTask<bool> start = netphys::startMetricsPost(sinkTxn,
+		                                              nodeId,
+		                                              netphys::encodeServerGaugeRecord(summary),
+		                                              metricsPost,
+		                                              ioDriver.now_us(),
+		                                              metricsPeriodUs / 2);
+		runToCompletion(loop, start, false);
+		fdb_transaction_destroy(sinkTransaction);
 	};
 	int64_t deadline = runSeconds > 0 ? now + runSeconds : 0;
 	uint8_t packet[2048];
@@ -1660,8 +1668,17 @@ int main(int argc, char** argv) {
 			timeoutMs = (int)leaseRenewMs; // never sleep past the next renew, or a held lease could expire
 		int ready = epoll_wait(epollFd, events, 8, timeoutMs);
 		uint64_t t = ioDriver.now_us();
-		if (!metricsFile.empty() && gauges.due(t, metricsPeriodUs))
-			writeGauges();
+		if (gauges.due(t, metricsPeriodUs))
+			postGauges();
+		if (metricsPost.poll(t) == netphys::MetricsPost::State::FAILED) {
+			// Never the URL, the attributes or the body: the push key is one of the attributes.
+			std::fprintf(stderr,
+			             "netphysd: gauges post dropped (stage %d, tls %d, http %d)\n",
+			             (int)metricsPost.failedIn(),
+			             metricsPost.tlsFailure(),
+			             metricsPost.status());
+			metricsPost.clear();
+		}
 		if (ready > 0) {
 			uint64_t drained = 0;
 			ssize_t got = read(loop.completionEventFd, &drained, sizeof drained);
@@ -2141,8 +2158,6 @@ int main(int argc, char** argv) {
 		for (uint32_t fencedZone : fencedOut)
 			islands.erase(fencedZone);
 	}
-	if (!metricsFile.empty())
-		writeGauges(); // the last partial minute
 	for (std::pair<const uint32_t, Island>& islandEntry : islands)
 		if (islandEntry.second.worldUp)
 			islandEntry.second.core.stopResidentWorld();
