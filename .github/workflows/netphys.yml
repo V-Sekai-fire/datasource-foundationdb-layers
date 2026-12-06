@@ -165,6 +165,9 @@ jobs:
       - name: flowrv_differential control (a planted loss of fflags must be caught)
         run: result-tools/bin/flowrv_differential control 2000
 
+      - name: drive_spin_proof (a drive sleeps while its transaction is in flight, with a datagram queued)
+        run: result-tools/bin/drive_spin_proof
+
       - name: Build the bring-up binaries (.#seed, .#netphys-wtclient) and start each
         run: |
           nix build --print-build-logs '.#seed' -o result-seed
