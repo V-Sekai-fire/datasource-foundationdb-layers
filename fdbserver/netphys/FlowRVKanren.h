@@ -455,59 +455,100 @@ struct KanrenWorld {
 
 	// Flattened: the op semantics inline into this loop, which keeps the machine in registers across a block.
 	[[gnu::flatten]] FlowRV::RunR runSliceSteps(FlowRV& machine, uint64_t maxInstructions) {
-		uint64_t sliceStart = machine.instrs;
+		// Locals, not members: a guest store may alias any uint64_t, so members would reload every block.
+		uint64_t sliceStart = machine.instrs, gateCount = 0;
+		Block const* blockTable = blocks.data();
+		Step const* stepTable = steps.data();
+		FlowRV::RunR result = FlowRV::R_EXIT;
 		int32_t current = lookup(machine.pc);
 		while (!machine.exited) {
-			if (machine.instrs - sliceStart >= maxInstructions)
-				return FlowRV::R_BUDGET;
-			if (current == NO_BLOCK)
-				return fault(machine);
-			Block const& block = blocks[current];
-			Step const* step = steps.data() + block.firstStep;
+			if (machine.instrs - sliceStart >= maxInstructions) {
+				result = FlowRV::R_BUDGET;
+				break;
+			}
+			if (current == NO_BLOCK) {
+				result = fault(machine);
+				break;
+			}
+			Block const& block = blockTable[current];
+			Step const* step = stepTable + block.firstStep;
 			Step const* end = step + block.stepCount;
+			bool failed = false;
 			for (; step != end; ++step)
-				if (execute(machine, *step) != FlowRV::OK)
-					return fault(machine);
-			gates += block.stepCount + 1; // the ops, then the successor's suspension
+				if (execute(machine, *step) != FlowRV::OK) {
+					failed = true;
+					break;
+				}
+			if (failed) {
+				result = fault(machine);
+				break;
+			}
+			gateCount += block.stepCount + 1; // the ops, then the successor's suspension
+			bool stop = false;
 			switch (block.control) {
 			case CONTROL_NONE:
 				machine.pc = block.target;
 				current = block.targetBlock;
 				break;
 			case CONTROL_HALT:
-				return fault(machine);
+				result = fault(machine);
+				stop = true;
+				break;
 			case CONTROL_JUMP:
-				if (execute(machine, block.last) != FlowRV::OK)
-					return fault(machine);
+				if (execute(machine, block.last) != FlowRV::OK) {
+					result = fault(machine);
+					stop = true;
+					break;
+				}
 				machine.pc = block.target;
 				current = block.targetBlock;
-				gates++;
+				gateCount++;
 				break;
 			case CONTROL_BRANCH: {
-				if (execute(machine, block.last) != FlowRV::OK)
-					return fault(machine);
+				if (execute(machine, block.last) != FlowRV::OK) {
+					result = fault(machine);
+					stop = true;
+					break;
+				}
 				bool taken = machine.pc != block.lastPc + block.last.length;
 				machine.pc = taken ? block.target : block.fallen;
 				current = taken ? block.targetBlock : block.fallenBlock;
-				gates += 3; // the op, the guard that holds, the guard that fails
+				gateCount += 3; // the op, the guard that holds, the guard that fails
 			} break;
 			case CONTROL_INDIRECT:
-				if (execute(machine, block.last) != FlowRV::OK)
-					return fault(machine);
+				if (execute(machine, block.last) != FlowRV::OK) {
+					result = fault(machine);
+					stop = true;
+					break;
+				}
 				current = lookup(machine.pc);
-				gates++;
+				gateCount++;
 				break;
 			case CONTROL_ECALL:
-				if (execute(machine, block.last) != FlowRV::ECALL)
-					return fault(machine);
-				gates++;
-				if (machine.serveEcall())
-					return FlowRV::R_TICK;
+				if (execute(machine, block.last) != FlowRV::ECALL) {
+					result = fault(machine);
+					stop = true;
+					break;
+				}
+				gateCount++;
+				if (machine.serveEcall()) {
+					result = FlowRV::R_TICK;
+					stop = true;
+					break;
+				}
+				if (machine.exited) { // only a syscall ends the guest
+					result = FlowRV::R_EXIT;
+					stop = true;
+					break;
+				}
 				current = lookup(machine.pc);
 				break;
 			}
+			if (stop)
+				break;
 		}
-		return FlowRV::R_EXIT;
+		gates += gateCount;
+		return result;
 	}
 };
 
