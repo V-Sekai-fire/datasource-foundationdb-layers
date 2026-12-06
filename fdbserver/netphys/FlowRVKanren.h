@@ -306,9 +306,15 @@ inline Step makeStep(uint32_t word, uint8_t length) {
 	Step step;
 	step.word = word;
 	step.length = length;
-	if (length == 2)
+	if (length == 2) {
 		step.kind = STEP_COMPRESSED;
-	else if ((word & 0x7f) == 0x63) { // a branch ends its block; only its fields are read
+		uint32_t funct3 = (word >> 13) & 7;
+		if ((word & 3) == 1 && (funct3 == 6 || funct3 == 7)) { // C.BEQZ / C.BNEZ as BEQ / BNE against x0
+			step.f3 = funct3 == 6 ? 0 : 1;
+			step.rs1 = ((word >> 7) & 7) + 8;
+			step.rs2 = 0;
+		}
+	} else if ((word & 0x7f) == 0x63) { // a branch ends its block; only its fields are read
 		step.f3 = (word >> 12) & 7;
 		step.rs1 = (word >> 15) & 0x1f;
 		step.rs2 = (word >> 20) & 0x1f;
@@ -508,20 +514,10 @@ struct KanrenWorld {
 				current = block.targetBlock;
 				gateCount++;
 				break;
-			case CONTROL_BRANCH: {
-				bool taken;
-				if (block.last.length == 4) { // the guard on decoded fields; FlowRV's branchTaken
-					Step const& last = block.last;
-					taken = FlowRV::branchTaken(last.f3, machine.x[last.rs1], machine.x[last.rs2]);
-					machine.instrs++;
-				} else {
-					if (execute(machine, block.last) != FlowRV::OK) {
-						result = fault(machine);
-						stop = true;
-						break;
-					}
-					taken = machine.pc != block.lastPc + block.last.length;
-				}
+			case CONTROL_BRANCH: { // the guard on decoded fields (every branch form has them); FlowRV's branchTaken
+				Step const& last = block.last;
+				bool taken = FlowRV::branchTaken(last.f3, machine.x[last.rs1], machine.x[last.rs2]);
+				machine.instrs++;
 				machine.pc = taken ? block.target : block.fallen;
 				current = taken ? block.targetBlock : block.fallenBlock;
 				gateCount += 3; // the op, the guard that holds, the guard that fails
