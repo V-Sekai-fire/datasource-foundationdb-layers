@@ -624,6 +624,9 @@ struct Island {
 	uint64_t heartbeatSentUs = 0; // when the island's last heartbeat went; 0: none since it came up
 	int loggedAwake = -1; // last awake count we logged (prod logs only on CHANGE, never per tick)
 	int lastAwake = 0;
+	uint64_t stepMicrosSinceLog = 0; // guest step time over the ticks since the last debug line
+	uint64_t commitMicrosSinceLog = 0; // tick commit time (lease reads plus commit) over the same ticks
+	uint64_t ticksSinceLog = 0;
 	bool worldUp = false;
 
 	// Stage B: the per-tick decode of the guest's union-find island membership. CubePose.flags packs
@@ -2072,7 +2075,8 @@ int main(int argc, char** argv) {
 			island.prevPoses = island.poses; // Stage D: keep last tick's poses for the merge velocity finite-diff
 			uint64_t stepStartUs = ioDriver.now_us();
 			int awake = island.core.stepWorldTick(tickOps, island.poses, digest);
-			gauges.recordStep(ioDriver.now_us() - stepStartUs);
+			uint64_t stepEndUs = ioDriver.now_us();
+			gauges.recordStep(stepEndUs - stepStartUs);
 			island.lastAwake = awake > 0 ? awake : 0;
 			bool reset = std::any_of(tickOps.begin(), tickOps.end(), [](netphys::WorldOp const& p_op) {
 				return p_op.opcode == netphys::WORLD_RESET;
@@ -2143,7 +2147,9 @@ int main(int argc, char** argv) {
 
 				if (leaseMode) {
 					island.chain.stage(std::move(stateWrites));
+					uint64_t commitStartUs = ioDriver.now_us();
 					int outcome = commitStagedTick(island);
+					island.commitMicrosSinceLog += ioDriver.now_us() - commitStartUs;
 					if (outcome == netphys::LEASE_FENCED) {
 						fencedOut.push_back(island.zone);
 					}
@@ -2168,7 +2174,10 @@ int main(int argc, char** argv) {
 					runToCompletion(loop, c, netphys::Unit{});
 					gauges.recordCommitWait(ioDriver.now_us() - commitStartUs);
 					fdb_transaction_destroy(t3);
+					island.commitMicrosSinceLog += ioDriver.now_us() - commitStartUs;
 				}
+				island.stepMicrosSinceLog += stepEndUs - stepStartUs;
+				island.ticksSinceLog++;
 				if (!peers.empty()) {
 					for (size_t index = 0; index < island.poses.size(); index++) {
 						if ((island.poses[index].flags & 1u) && !island.forceBroadcast)
@@ -2188,12 +2197,18 @@ int main(int argc, char** argv) {
 					if ((island.simTicks % 64) == 0) {
 						std::fprintf(
 						    stderr,
-						    "netphysd: island zone=%u sim tick %llu  awake=%d  components=%zu  digest=%016llx\n",
+						    "netphysd: island zone=%u sim tick %llu  awake=%d  components=%zu  digest=%016llx  "
+						    "step_ms=%.2f  commit_ms=%.2f\n",
 						    island.zone,
 						    (unsigned long long)island.simTicks,
 						    awake,
 						    island.repMembers.size(),
-						    (unsigned long long)digest);
+						    (unsigned long long)digest,
+						    island.stepMicrosSinceLog / 1000.0 / island.ticksSinceLog,
+						    island.commitMicrosSinceLog / 1000.0 / island.ticksSinceLog);
+						island.stepMicrosSinceLog = 0;
+						island.commitMicrosSinceLog = 0;
+						island.ticksSinceLog = 0;
 					}
 				} else if (awake != island.loggedAwake) {
 					island.loggedAwake = awake;
