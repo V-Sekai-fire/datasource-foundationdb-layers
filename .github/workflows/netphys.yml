@@ -168,6 +168,12 @@ jobs:
       - name: drive_spin_proof (a drive sleeps while its transaction is in flight, with a datagram queued)
         run: result-tools/bin/drive_spin_proof
 
+      - name: server_gauges_proof (known ticks give the expected gauges; a granted node posts them byte for byte)
+        run: result-tools/bin/server_gauges_proof check
+
+      - name: server_gauges_proof control (a dropped step max is caught; a node with no grant sends nothing)
+        run: result-tools/bin/server_gauges_proof control
+
       - name: Build the bring-up binaries (.#seed, .#netphys-wtclient) and start each
         run: |
           nix build --print-build-logs '.#seed' -o result-seed

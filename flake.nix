@@ -486,6 +486,7 @@
         "store_catalog_differential"
         "flowrv_differential"
         "drive_spin_proof"
+        "server_gauges_proof"
       ];
       netphysToolsDrv = fdbTree.overrideAttrs (old: {
         pname = "foundationdb-vsekai-netphys-tools";

@@ -173,6 +173,14 @@ target_include_directories(drive_spin_proof PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(drive_spin_proof PRIVATE Threads::Threads)
 set_target_properties(drive_spin_proof PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
+# ---- server_gauges_proof: a minute of known ticks gives the expected gauges, posted through REBAC ----
+# A fixed clock, a strict ScopeMetrics decoder, a loopback stub collector, a planted dropped max and a node
+# with no grant. Links libnetphys for picotls (the post) and needs threads for the stub.
+add_executable(server_gauges_proof tools/server_gauges_proof.cpp)
+target_include_directories(server_gauges_proof PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(server_gauges_proof PRIVATE netphys Threads::Threads)
+set_target_properties(server_gauges_proof PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
 # ---- space_feed_proof: netphysd's session table over real fz engines (a test driver, NOT deployed) ----
 # An in-memory network and a virtual clock: no FDB, no sockets. Links libnetphys. Built explicitly.
 add_executable(space_feed_proof tools/space_feed_proof.cpp)

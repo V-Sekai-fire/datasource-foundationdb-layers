@@ -18,6 +18,7 @@ foldChunks	asset	(string)	range read over the tuple prefix ("asset", name, sha25
 encodeTuple	edb	(string)	FDB string tuple ("edb", relation, arg0, arg1)	empty; the fact exists or not	releng::encodeTuple	seed main	RelEngine::query	evaluator keyspace, fact	3a
 encodeTuple	edbr	(string)	FDB string tuple ("edbr", relation, arg1, arg0)	empty; reverse index of edb	releng::encodeTuple	seed main	RelEngine::query	evaluator keyspace, reverse index	3a
 encodeTuple	rule	(string)	FDB string tuple ("rule", head predicate, id)	serialized Rule	releng::encodeTuple; deserializeRule	none in fdbserver/netphys	RelEngine::query	evaluator keyspace, rule	3a
+encodeTuple	metrics_sink	(string)	FDB string tuple ("metrics_sink", "url") or ("metrics_sink", "resource", attribute)	string: the collector URL, or one OTLP resource attribute value (the push key is one)	releng::encodeTuple	seed (SEED_METRICS_SINK)	loadMetricsSink, after RelEngine proves may_read(node:<id>, metrics_sink)	evaluator keyspace, gauge sink	3a
 #section pending in V-Sekai-fire/datasource-foundationdb#55, not on main
 # The checker stops reading rows at the line above. These keys appear only in that open draft; whichever of this PR and #55 lands second carries the other's keys over.
 nodeKey	16	NODE_TAG (implied)	unchanged	text "host:udpPort:discoveryPort:certHash" replaces "host:port:hashPort"	nodeKey; raw bytes	nodeEndpointPublish	nodeEndpointRead	the node directory (value gains a certificate pin)	3b
