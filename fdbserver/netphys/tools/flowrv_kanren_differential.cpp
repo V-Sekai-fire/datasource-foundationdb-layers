@@ -114,7 +114,7 @@ int compare(std::vector<uint8_t> const& elf, std::string const& rules, int ticks
 		            reference.machine.fcsr == translated.machine.fcsr &&
 		            reference.machine.instrs == translated.machine.instrs;
 		if (!same || referenceResult != netphys::FlowRV::R_TICK) {
-			if (report)
+			if (report) {
 				std::printf(
 				    "tick %d: FlowRV %d, rules %d (missing rule at pc %llx), frames %s, instructions %llu/%llu\n",
 				    tick,
@@ -124,6 +124,7 @@ int compare(std::vector<uint8_t> const& elf, std::string const& rules, int ticks
 				    reference.frame == translated.frame ? "equal" : "differ",
 				    (unsigned long long)reference.machine.instrs,
 				    (unsigned long long)translated.machine.instrs);
+			}
 			return same ? -1 : tick;
 		}
 		reference.resume(tick);

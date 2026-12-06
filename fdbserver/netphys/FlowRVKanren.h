@@ -273,7 +273,7 @@ inline std::string translateElf(std::vector<uint8_t> const& elf, TranslateOption
 				rule.body.push_back(literal("halt", { constantTerm(pc + decoded.length, 8) }));
 				break;
 			}
-			if (split || leaders.count(nextPc)) {
+			if (split || leaders.contains(nextPc)) {
 				rule.body.push_back(literal("fall", { constantTerm(nextPc, 8) }));
 				break;
 			}
@@ -484,11 +484,12 @@ struct KanrenWorld {
 			Step const* step = stepTable + block.firstStep;
 			Step const* end = step + block.stepCount;
 			bool failed = false;
-			for (; step != end; ++step)
+			for (; step != end; ++step) {
 				if (execute(machine, *step) != FlowRV::OK) {
 					failed = true;
 					break;
 				}
+			}
 			if (failed) {
 				result = fault(machine);
 				break;
