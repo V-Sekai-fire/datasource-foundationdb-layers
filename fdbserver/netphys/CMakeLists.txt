@@ -164,6 +164,13 @@ target_include_directories(flowrv_differential PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(flowrv_differential PRIVATE ${CMAKE_DL_LIBS})
 set_target_properties(flowrv_differential PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
+# ---- flowrv_kanren_differential: a guest ELF as its ahead-of-time microKanren rules against FlowRV ----
+# FlowRVKanren.h translates the ELF into RelEngine rules, one per basic block; every tick must match FlowRV
+# bit for bit, and planted translator defects must diverge. Header-only; links nothing. Built explicitly.
+add_executable(flowrv_kanren_differential tools/flowrv_kanren_differential.cpp)
+target_include_directories(flowrv_kanren_differential PRIVATE ${CMAKE_SOURCE_DIR})
+set_target_properties(flowrv_kanren_differential PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
 # ---- drive_spin_proof: a drive sleeps while its transaction is in flight, datagrams queued (a test driver) ----
 # Opens netphysd's loop (NetphysDrive.h), queues a datagram on its UDP socket and counts the drive's wakeups
 # against a budget, with a planted control that waits on the main loop's set. Header-only; needs threads.

@@ -456,7 +456,11 @@ struct FlowRV {
 		uint32_t parcel = inArena(pc, 2) ? (uint32_t)memRead(pc, 2) : 0;
 		if ((parcel & 3) != 3)
 			return stepCompressed(parcel);
-		uint32_t ins = fetch(pc);
+		return stepWord(fetch(pc));
+	}
+	// Execute one 32-bit instruction at pc. Split from step() so a translated block (FlowRVKanren.h) runs the
+	// same semantics on its predecoded words without a second decoder.
+	StepR stepWord(uint32_t ins) {
 		uint32_t op = ins & 0x7f, rd = (ins >> 7) & 0x1f, f3 = (ins >> 12) & 7;
 		uint32_t rs1 = (ins >> 15) & 0x1f, rs2 = (ins >> 20) & 0x1f, f7 = (ins >> 25) & 0x7f;
 		int64_t a = x[rs1], b = x[rs2];
@@ -1326,32 +1330,36 @@ struct FlowRV {
 				faulted = true;
 				return R_FAULT;
 			}
-			if (result == ECALL) {
-				uint64_t number = (uint64_t)x[17];
-				if (number == NETPHYS_TICK) {
-					// Suspend at the tick boundary: latch the buffers, leave pc on the ecall so resumeTick
-					// (called after the host fills the input) advances past it with the return value.
-					tickOutPtr = (uint64_t)x[10];
-					tickOutLen = (uint64_t)x[11];
-					tickInPtr = (uint64_t)x[12];
-					tickInCap = (uint64_t)x[13];
-					return R_TICK;
-				}
-				ecalls++;
-				foldHostFlags();
-				int64_t ret = syscall(number,
-				                      (uint64_t)x[10],
-				                      (uint64_t)x[11],
-				                      (uint64_t)x[12],
-				                      (uint64_t)x[13],
-				                      (uint64_t)x[14],
-				                      (uint64_t)x[15]);
-				discardHostFlags();
-				x[10] = ret;
-				pc += 4;
-			}
+			if (result == ECALL && serveEcall())
+				return R_TICK;
 		}
 		return R_EXIT;
+	}
+	// Serve the ecall at pc. A NETPHYS_TICK suspends: the buffers are latched and pc stays on the ecall so
+	// resumeTick (called after the host fills the input) advances past it; returns true. Any other number is
+	// a host syscall: served, its result in a0, pc stepped past; returns false.
+	bool serveEcall() {
+		uint64_t number = (uint64_t)x[17];
+		if (number == NETPHYS_TICK) {
+			tickOutPtr = (uint64_t)x[10];
+			tickOutLen = (uint64_t)x[11];
+			tickInPtr = (uint64_t)x[12];
+			tickInCap = (uint64_t)x[13];
+			return true;
+		}
+		ecalls++;
+		foldHostFlags();
+		int64_t ret = syscall(number,
+		                      (uint64_t)x[10],
+		                      (uint64_t)x[11],
+		                      (uint64_t)x[12],
+		                      (uint64_t)x[13],
+		                      (uint64_t)x[14],
+		                      (uint64_t)x[15]);
+		discardHostFlags();
+		x[10] = ret;
+		pc += 4;
+		return false;
 	}
 	// Resume the guest from a suspended NETPHYS_TICK: set its return value (committed-op byte count, or a
 	// negative to signal shutdown) and step past the ecall.

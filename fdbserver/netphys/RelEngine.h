@@ -161,6 +161,33 @@ inline bool deserializeRule(ByteView serialized, Rule& out) {
 	return reader.ok;
 }
 
+// --- Rule serialization: the inverse of deserializeRule -----------------------------------------
+inline void writeLiteral(ByteString& r_out, Literal const& p_literal) {
+	r_out.push_back((char)p_literal.predicate.size());
+	r_out.append(p_literal.predicate);
+	r_out.push_back((char)p_literal.arguments.size());
+	for (Term const& term : p_literal.arguments) {
+		if (term.isVariable) {
+			r_out.push_back('\x00');
+			r_out.push_back((char)term.variableIndex);
+		} else {
+			r_out.push_back('\x01');
+			r_out.push_back((char)(term.constant.size() & 0xff)); // the length is a little-endian u16
+			r_out.push_back((char)(term.constant.size() >> 8));
+			r_out.append(term.constant);
+		}
+	}
+}
+inline ByteString serializeRule(Rule const& p_rule) {
+	ByteString serialized;
+	serialized.push_back((char)p_rule.body.size());
+	writeLiteral(serialized, p_rule.head);
+	for (Literal const& literal : p_rule.body)
+		writeLiteral(serialized, literal);
+	return serialized;
+}
+
+
 // --- bindings + the `extensionOf` builtin --------------------------------------------------------
 inline std::optional<ByteString> resolveTerm(Term const& term, Bindings const& bindings) {
 	if (!term.isVariable)
