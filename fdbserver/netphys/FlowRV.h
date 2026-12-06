@@ -126,17 +126,14 @@ struct FlowRV {
 		uint64_t o = a - memBase;
 		return mem[o] | (mem[o + 1] << 8) | (mem[o + 2] << 16) | (uint32_t(mem[o + 3]) << 24);
 	}
+	// The guest is little-endian, so on a little-endian host a guest access is one copy.
+	static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "FlowRV copies guest words as host words");
 	uint64_t memRead(uint64_t a, int bytes) const {
-		uint64_t o = a - memBase, v = 0;
-		for (int i = 0; i < bytes; i++)
-			v |= (uint64_t)mem[o + i] << (8 * i);
+		uint64_t v = 0;
+		std::memcpy(&v, mem.data() + (a - memBase), (size_t)bytes);
 		return v;
 	}
-	void memWrite(uint64_t a, int bytes, uint64_t v) {
-		uint64_t o = a - memBase;
-		for (int i = 0; i < bytes; i++)
-			mem[o + i] = (uint8_t)(v >> (8 * i));
-	}
+	void memWrite(uint64_t a, int bytes, uint64_t v) { std::memcpy(mem.data() + (a - memBase), &v, (size_t)bytes); }
 	// ---- RV64F/D scalar floating point ---------------------------------------------------------------
 	// Canonical NaNs and the NaN-box marker for a single (an f32 whose host f-reg upper 32 bits are all 1s).
 	static constexpr uint64_t FP_SINGLE_BOX = 0xffffffff00000000ULL;
