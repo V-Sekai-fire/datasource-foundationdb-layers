@@ -425,7 +425,8 @@ struct KanrenWorld {
 		return FlowRV::R_FAULT;
 	}
 
-	FlowRV::RunR runSliceSteps(FlowRV& machine, uint64_t maxInstructions) {
+	// Flattened: the op semantics inline into this loop, which keeps the machine in registers across a block.
+	[[gnu::flatten]] FlowRV::RunR runSliceSteps(FlowRV& machine, uint64_t maxInstructions) {
 		uint64_t sliceStart = machine.instrs;
 		int32_t current = lookup(machine.pc);
 		while (!machine.exited) {
