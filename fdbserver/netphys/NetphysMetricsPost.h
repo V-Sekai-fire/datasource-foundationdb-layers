@@ -103,7 +103,7 @@ public:
 		if (text.empty() || ptls_mbedtls_init() != 0) {
 			return false;
 		}
-		mbedtls_x509_crt* roots = new mbedtls_x509_crt;
+		auto* roots = new mbedtls_x509_crt;
 		mbedtls_x509_crt_init(roots);
 		// A positive return counts roots that did not parse; the others are kept.
 		if (mbedtls_x509_crt_parse(roots, (unsigned char const*)text.c_str(), text.size() + 1) < 0) {
@@ -125,7 +125,7 @@ public:
 			state = State::FAILED;
 			return;
 		}
-		std::shared_ptr<Resolution> pending = std::make_shared<Resolution>();
+		auto pending = std::make_shared<Resolution>();
 		resolution = pending;
 		std::string host = url.host, port = url.port;
 		std::thread([pending, host, port]() {
@@ -408,12 +408,13 @@ private:
 // Loads the sink through REBAC and starts the post. False, with nothing sent, when the node may not read the
 // sink or its URL is not one parseCollectorUrl accepts.
 template <class Txn>
-typename Txn::template Result<bool> startMetricsPost(Txn& p_txn,
-                                                     uint64_t p_nodeId,
-                                                     std::string const& p_scopeMetricsRecord,
-                                                     MetricsPost& r_post,
-                                                     uint64_t p_nowUs,
-                                                     uint64_t p_timeoutUs) {
+typename Txn::template Result<bool> startMetricsPost(
+    Txn& p_txn,
+    uint64_t p_nodeId,
+    std::string p_scopeMetricsRecord, // by value: the frame outlives the caller's temporary
+    MetricsPost& r_post,
+    uint64_t p_nowUs,
+    uint64_t p_timeoutUs) {
 	std::optional<MetricsSink> sink = co_await loadMetricsSink(p_txn, p_nodeId);
 	if (!sink.has_value()) {
 		co_return false;

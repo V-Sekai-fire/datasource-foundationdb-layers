@@ -143,14 +143,4 @@ inline std::string encodeServerGaugeRecord(ServerGaugeSummary const& p_summary) 
 	return record;
 }
 
-// The record file's framing: a 4-byte little-endian length, then the record.
-inline std::string frameRecord(std::string const& p_record) {
-	std::string framed;
-	uint32_t length = (uint32_t)p_record.size();
-	for (int byte = 0; byte < 4; byte++) {
-		framed.push_back((char)((length >> (8 * byte)) & 0xff));
-	}
-	return framed + p_record;
-}
-
 } // namespace netphys
