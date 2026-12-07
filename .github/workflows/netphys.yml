@@ -144,6 +144,9 @@ jobs:
       - name: proximity_differential
         run: result-tools/bin/proximity_differential
 
+      - name: scene_rows_proof
+        run: result-tools/bin/scene_rows_proof
+
       - name: ghost_differential
         run: result-tools/bin/ghost_differential
 

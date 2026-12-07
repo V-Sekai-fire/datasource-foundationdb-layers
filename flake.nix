@@ -477,6 +477,7 @@
         "merge_differential"
         "route_differential"
         "proximity_differential"
+        "scene_rows_proof"
         "ghost_differential"
         "throw_across_proof"
         "ghost_replay_proof"
