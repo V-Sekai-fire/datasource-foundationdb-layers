@@ -10,8 +10,8 @@
 
 using namespace netphys::proximity;
 
-// FNV-1a of the picks over the seeded vectors; net/proximity-gate.mjs asserts the same value.
-static constexpr uint64_t PROXIMITY_VECTOR_HASH = 1688783864277068402ull;
+// expectedVectorHash of Hidama/Proximity.lean (the oracle); net/proximity-gate.mjs asserts it too.
+static constexpr uint64_t PROXIMITY_VECTOR_HASH = 11717513244170473300ull;
 
 static int g_fail = 0;
 static void expectEq(const char* p_what, uint64_t p_got, uint64_t p_want) {
@@ -45,7 +45,7 @@ struct VectorRun {
 // The seeded vectors from the start of the stream, under one radius and hysteresis.
 static VectorRun runVectors(int p_radiusLevel, int p_hysteresisLevels) {
 	g_state = 1;
-	uint64_t hash = 1469598103934665603ull; // FNV-1a 64 over each pick's 4 little-endian bytes
+	uint64_t hash = 14695981039346656037ull; // FNV-1a 64 over each pick's 4 little-endian bytes
 	uint64_t serverPicks = 0, keptPicks = 0;
 	for (int vector = 0; vector < 4096; vector++) {
 		Point island{ spread(16000000), spread(4000000), spread(16000000) };

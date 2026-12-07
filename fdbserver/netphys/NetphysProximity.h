@@ -1,10 +1,11 @@
 /*
- * NetphysProximity.h -- proximity ownership: an island goes to the present player whose hand point shares
- * the longest Morton prefix with the island centre. The shared prefix is the depth of the smallest octree
- * cell holding both points: per axis the leading zeros of the xor of the offset Int64 micrometres; the
- * interleave makes the shared prefix the least of the three. Integers only, so netphysd and the page
- * mirror (hidama-cube-sandbox net/proximity.mjs) pick the same owner; proximity_differential pins both to
- * one hash over seeded vectors.
+ * NetphysProximity.h -- proximity ownership, the fast form of the Lean oracle
+ * hidama-fdb/domain/spec/Hidama/Proximity.lean (hidama-netphysd). The oracle nests PositionalKey's
+ * Morton → AABB converter over the whole Int64 µm cube (hair to solar system, no world box): seven
+ * 30-bit levels, each cell the next level's scene. With power-of-two scenes that equals, bit for bit,
+ * the per-axis leading zeros of the xor of the offset coordinates (the shared depth) and the 192-bit
+ * interleaved key (the tie-break gap) used here. proximity_differential asserts the oracle's seeded-vector
+ * hash, as the page mirror (hidama-cube-sandbox net/proximity.mjs) does.
  */
 #pragma once
 
