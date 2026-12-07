@@ -205,6 +205,12 @@ add_executable(route_differential tools/route_differential.cpp)
 target_include_directories(route_differential PRIVATE ${CMAKE_SOURCE_DIR})
 set_target_properties(route_differential PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
+# ---- proximity_differential: the proximity-ownership rule (NetphysProximity.h) -----------------------
+# Named cases plus seeded vectors whose picks hash to the constant the page mirror asserts. Header-only.
+add_executable(proximity_differential tools/proximity_differential.cpp)
+target_include_directories(proximity_differential PRIVATE ${CMAKE_SOURCE_DIR})
+set_target_properties(proximity_differential PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
 # ---- seed: the local-cluster seeder (a bring-up helper, NOT deployed) ---------------------------
 # Writes the content-addressed guest ELF asset relation + the initial cube world + the REBAC facts into
 # a fresh local cluster over libfdb_c (the sealed seam), so run_local.sh can bring the world up without
