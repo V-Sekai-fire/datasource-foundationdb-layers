@@ -155,6 +155,15 @@ add_executable(store_catalog_differential tools/store_catalog_differential.cpp)
 target_include_directories(store_catalog_differential PRIVATE ${CMAKE_SOURCE_DIR})
 set_target_properties(store_catalog_differential PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
+# ---- casync_programs_differential: the casync chunker and caibx writer against the spec's programs corpus ----
+# Replays tools/store-programs-v1.txt (generated from hidama-fdb/domain/spec/Hidama/ProgramStore.lean in
+# hidama-netphysd): every loaded program's blob, chunked again by contrib/fz/src/casync/casync_index.h, must
+# hash to the address desync writes, and a planted zeroed-window chunker must miss. Links OpenSSL (SHA-512/256).
+add_executable(casync_programs_differential tools/casync_programs_differential.cpp)
+target_include_directories(casync_programs_differential PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(casync_programs_differential PRIVATE OpenSSL::Crypto)
+set_target_properties(casync_programs_differential PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
 # ---- flowrv_differential: FlowRV.h against the frozen reference interpreter (a test driver) ----
 # A random FP corpus with fflags/frm/fcsr reads and writes under every rounding mode, the resident guest
 # through a scripted session, a planted control, and the host fenv-call budget. Header-only; links libdl

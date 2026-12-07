@@ -6,6 +6,7 @@
 #pragma once
 
 #include "../transport/transport.h"
+#include "casync_index.h"
 
 #include <array>
 #include <cstdint>
@@ -15,37 +16,6 @@
 #include <vector>
 
 namespace fabric::casync {
-
-constexpr int CHUNK_ID_BYTES = 32;
-constexpr int CHUNK_MIN_BYTES = 16 * 1024;
-constexpr int CHUNK_AVG_BYTES = 64 * 1024;
-constexpr int CHUNK_MAX_BYTES = 256 * 1024;
-
-using ChunkId = std::array<uint8_t, CHUNK_ID_BYTES>;
-using Bytes = std::vector<uint8_t>;
-
-struct CaibxChunk {
-	ChunkId id;
-	uint64_t start = 0;
-	uint64_t size = 0;
-};
-
-struct Span {
-	uint64_t start = 0;
-	uint64_t size = 0;
-};
-
-ChunkId sha512_256(const uint8_t *p_data, uint64_t p_len);
-std::string hex_from_id(const ChunkId &p_id);
-
-// Cut points by desync's buzhash over a 48-byte window.
-std::vector<Span> chunk_spans(const Bytes &p_data, int p_min = CHUNK_MIN_BYTES, int p_avg = CHUNK_AVG_BYTES,
-		int p_max = CHUNK_MAX_BYTES);
-
-// A .caibx index for the given chunks. Each table item holds the chunk's end offset.
-Bytes write_caibx(const std::vector<CaibxChunk> &p_chunks, int p_min = CHUNK_MIN_BYTES,
-		int p_avg = CHUNK_AVG_BYTES, int p_max = CHUNK_MAX_BYTES);
-bool parse_caibx(const Bytes &p_bytes, std::vector<CaibxChunk> &r_chunks, std::string &r_error);
 
 Bytes compress_chunk(const uint8_t *p_data, uint64_t p_len);
 bool decompress_and_verify(const Bytes &p_compressed, const ChunkId &p_expected, Bytes &r_out, std::string &r_error);
