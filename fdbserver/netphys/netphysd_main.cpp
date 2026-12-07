@@ -33,6 +33,7 @@
 #include "fdbserver/netphys/NetphysMorton.h" // Stage F: the Z-order island placement key
 #include "fdbserver/netphys/NetphysRoute.h" // Stage F: node-endpoint + placement directory reads
 #include "fdbserver/netphys/NetphysScene.h"
+#include "fdbserver/netphys/NetphysSilent.h"
 #include "fdbserver/netphys/NetphysMetricsPost.h"
 #include "fdbserver/netphys/NetphysServerGauges.h"
 #include "fdbserver/netphys/NetphysSnapshot.h"
@@ -2011,8 +2012,24 @@ int main(int argc, char** argv) {
 		std::vector<uint32_t> fencedOut; // Stage C: zones fenced out this tick, erased after the loop
 		for (std::pair<const uint32_t, Island>& islandEntry : islands) {
 			Island& island = islandEntry.second;
-			if (!(island.worldUp && t - island.lastSimTickUs >= netphys::TICK_PERIOD_US))
+			netphys::silent::IslandState state;
+			state.simTicks = island.simTicks;
+			state.lastAwake = island.lastAwake;
+			state.holds = !island.held.empty();
+			state.pendingOps = !island.pendingOps.empty();
+			state.forceBroadcast = island.forceBroadcast;
+			state.retryStaged = leaseMode && !island.chain.stepsWorld();
+			bool silent = netphys::silent::isSilent(state);
+			uint64_t period = netphys::silent::tickPeriodUs(state, netphys::TICK_PERIOD_US);
+			if (!(island.worldUp && t - island.lastSimTickUs >= period)) {
+				if (island.worldUp && silent) {
+					peers.beatIsland(netphys::islandHeartbeat(
+					                     island.zone, nodeId, leaseMode ? &island.chain : nullptr, island.simTicks),
+					                 island.heartbeatSentUs,
+					                 t);
+				}
 				continue;
+			}
 			island.lastSimTickUs = t;
 			// An attempt the chain still holds goes again before the world steps.
 			if (leaseMode && !island.chain.stepsWorld()) {
