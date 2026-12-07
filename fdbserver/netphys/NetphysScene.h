@@ -40,7 +40,8 @@ inline const store::Layout& placeLayout() {
 	using store::TypeFamily;
 	using store::utf8Of;
 	static const store::Layout layout{ utf8Of("scene_place"),
-		                               { { utf8Of("zone"), TypeFamily::Integer }, { utf8Of("gid"), TypeFamily::Integer } },
+		                               { { utf8Of("zone"), TypeFamily::Integer },
+		                                 { utf8Of("gid"), TypeFamily::Integer } },
 		                               { { utf8Of("x_um"), TypeFamily::Integer },
 		                                 { utf8Of("y_um"), TypeFamily::Integer },
 		                                 { utf8Of("z_um"), TypeFamily::Integer },
@@ -90,8 +91,9 @@ inline store::Row placeRow(uint32_t p_zone, Place const& p_place) {
 // The key prefix of one zone's rows: (space, relation, zone).
 inline std::string zonePrefix(uint32_t p_zone) {
 	using store::Element;
-	return store::packElements(
-	    { Element::makeInteger((store::StoreInteger)SPACE), Element::makeInteger(PLACE_RELATION), Element::makeInteger(p_zone) });
+	return store::packElements({ Element::makeInteger((store::StoreInteger)SPACE),
+	                             Element::makeInteger(PLACE_RELATION),
+	                             Element::makeInteger(p_zone) });
 }
 
 inline std::vector<uint8_t> bytesOf(ByteString const& p_text) {

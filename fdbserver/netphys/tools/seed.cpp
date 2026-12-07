@@ -277,8 +277,8 @@ int main(int argc, char** argv) {
 		std::map<uint32_t, std::vector<netphys::scene::Place>> scenes;
 		uint32_t island = 0;
 		netphys::scene::Place place;
-		while (sceneFile >> island >> place.gid >> place.micrometres[0] >> place.micrometres[1] >> place.micrometres[2] >>
-		       place.quat[0] >> place.quat[1] >> place.quat[2] >> place.quat[3]) {
+		while (sceneFile >> island >> place.gid >> place.micrometres[0] >> place.micrometres[1] >>
+		       place.micrometres[2] >> place.quat[0] >> place.quat[1] >> place.quat[2] >> place.quat[3]) {
 			if (island < zones.size())
 				scenes[zones[island]].push_back(place);
 		}
