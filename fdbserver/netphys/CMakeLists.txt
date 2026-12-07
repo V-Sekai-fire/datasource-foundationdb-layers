@@ -211,6 +211,11 @@ add_executable(proximity_differential tools/proximity_differential.cpp)
 target_include_directories(proximity_differential PRIVATE ${CMAKE_SOURCE_DIR})
 set_target_properties(proximity_differential PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
+# ---- scene_rows_proof: an island's scene_place rows read back (NetphysScene.h) ------------------------
+add_executable(scene_rows_proof tools/scene_rows_proof.cpp)
+target_include_directories(scene_rows_proof PRIVATE ${CMAKE_SOURCE_DIR})
+set_target_properties(scene_rows_proof PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
 # ---- seed: the local-cluster seeder (a bring-up helper, NOT deployed) ---------------------------
 # Writes the content-addressed guest ELF asset relation + the initial cube world + the REBAC facts into
 # a fresh local cluster over libfdb_c (the sealed seam), so run_local.sh can bring the world up without

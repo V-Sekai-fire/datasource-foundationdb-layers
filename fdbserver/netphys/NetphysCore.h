@@ -67,11 +67,14 @@ enum WorldOpCode : uint32_t {
 	WORLD_THROW = 1,
 	WORLD_RESET = 2,
 	WORLD_NOP = 3,
-	WORLD_HOLD_SAMPLE = NETPHYS_WORLD_OP_HOLD_SAMPLE
+	WORLD_HOLD_SAMPLE = NETPHYS_WORLD_OP_HOLD_SAMPLE,
+	WORLD_PLACE = 5
 };
 // One committed op fed to the guest. HOLD: p = hand pos[3] + quat[4] (velocity-limited tracking). THROW/
-// RELEASE: p = linear[3] + angular[3] velocity. RESET: p[0] = cube count (>0), p[1] = layout. HOLD_SAMPLE:
-// sample and sampleKind, a held hand's grab pose or push, which the guest dead-reckons (netphys_hand_track.h).
+// RELEASE: p = linear[3] + angular[3] velocity. RESET: p[0] = cube count (>0), p[1] = layout. PLACE (only
+// after a RESET in the same buffer): p = position[3] in world metres + quat[4], at rest (NetphysScene.h).
+// HOLD_SAMPLE: sample and sampleKind, a held hand's grab pose or push, which the guest dead-reckons
+// (netphys_hand_track.h).
 struct WorldOp {
 	uint32_t opcode = WORLD_NOP;
 	uint32_t gid = 0; // 1-based cube id; ignored for RESET

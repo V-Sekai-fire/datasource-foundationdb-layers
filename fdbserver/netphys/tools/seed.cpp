@@ -9,6 +9,7 @@
 #include "fdbserver/netphys/NetphysKeys.h" // the shared authority-key codecs
 #include "fdbserver/netphys/NetphysMetricsSink.h" // the gauge sink rows and their REBAC grant
 #include "fdbserver/netphys/NetphysMorton.h" // Stage F: the Z-order island placement code
+#include "fdbserver/netphys/NetphysScene.h" // the scene_place rows an island starts from
 #include "fdbserver/netphys/RelEngine.h" // the shared FDB string-tuple codec (encodeTuple)
 #include "fdbserver/netphys/Sha256.h" // the shared SHA-256
 
@@ -266,6 +267,33 @@ int main(int argc, char** argv) {
 			}
 		});
 		printf("seeded REBAC: members {101,202} of zone %u, may_grab cube (EDB + reverse index)\n", ZONE);
+	}
+
+	// SEED_SCENE=<file>: the start worlds as scene_place rows (NetphysScene.h). Each line is
+	// "island gid x_um y_um z_um qw qx qy qz", made by evaluating a scene's smart-object data
+	// (interactor-avbd-guest spike/ground-uses gen-rows.lean); island k is the k-th zone of SEED_ZONES.
+	if (const char* scenePath = getenv("SEED_SCENE")) {
+		std::ifstream sceneFile(scenePath);
+		std::map<uint32_t, std::vector<netphys::scene::Place>> scenes;
+		uint32_t island = 0;
+		netphys::scene::Place place;
+		while (sceneFile >> island >> place.gid >> place.micrometres[0] >> place.micrometres[1] >>
+		       place.micrometres[2] >> place.quat[0] >> place.quat[1] >> place.quat[2] >> place.quat[3]) {
+			if (island < zones.size())
+				scenes[zones[island]].push_back(place);
+		}
+		doTxn([&](FDBTransaction* tr) {
+			netphys::store::Row schema = netphys::scene::schemaRow();
+			setKV(tr, netphys::store::rowKey(schema), netphys::store::rowValue(schema));
+			for (auto const& [zone, places] : scenes) {
+				for (netphys::scene::Place const& each : places) {
+					netphys::store::Row row = netphys::scene::placeRow(zone, each);
+					setKV(tr, netphys::store::rowKey(row), netphys::store::rowValue(row));
+				}
+			}
+		});
+		for (auto const& [zone, places] : scenes)
+			printf("seeded scene: %zu places on zone %u\n", places.size(), zone);
 	}
 
 	fdb_stop_network();
