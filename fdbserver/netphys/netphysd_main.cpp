@@ -626,6 +626,7 @@ struct Island {
 	int lastAwake = 0;
 	uint64_t stepMicrosSinceLog = 0; // guest step time over the ticks since the last debug line
 	uint64_t commitMicrosSinceLog = 0; // tick commit time (lease reads plus commit) over the same ticks
+	uint64_t publishMicrosSinceLog = 0; // tick publish time (frames out to the peers) over the same ticks
 	uint64_t ticksSinceLog = 0;
 	bool worldUp = false;
 
@@ -2202,6 +2203,7 @@ int main(int argc, char** argv) {
 				}
 				island.stepMicrosSinceLog += stepEndUs - stepStartUs;
 				island.ticksSinceLog++;
+				uint64_t publishStartUs = ioDriver.now_us();
 				if (!peers.empty()) {
 					for (size_t index = 0; index < island.poses.size(); index++) {
 						if ((island.poses[index].flags & 1u) && !island.forceBroadcast)
@@ -2210,6 +2212,7 @@ int main(int argc, char** argv) {
 						broadcasts++;
 					}
 				}
+				island.publishMicrosSinceLog += ioDriver.now_us() - publishStartUs;
 				island.forceBroadcast = false; // a late joiner's full snapshot has now gone out
 				peers.beatIsland(
 				    netphys::islandHeartbeat(island.zone, nodeId, leaseMode ? &island.chain : nullptr, island.simTicks),
@@ -2222,16 +2225,18 @@ int main(int argc, char** argv) {
 						std::fprintf(
 						    stderr,
 						    "netphysd: island zone=%u sim tick %llu  awake=%d  components=%zu  digest=%016llx  "
-						    "step_ms=%.2f  commit_ms=%.2f\n",
+						    "step_ms=%.2f  commit_ms=%.2f  publish_ms=%.2f\n",
 						    island.zone,
 						    (unsigned long long)island.simTicks,
 						    awake,
 						    island.repMembers.size(),
 						    (unsigned long long)digest,
 						    island.stepMicrosSinceLog / 1000.0 / island.ticksSinceLog,
-						    island.commitMicrosSinceLog / 1000.0 / island.ticksSinceLog);
+						    island.commitMicrosSinceLog / 1000.0 / island.ticksSinceLog,
+						    island.publishMicrosSinceLog / 1000.0 / island.ticksSinceLog);
 						island.stepMicrosSinceLog = 0;
 						island.commitMicrosSinceLog = 0;
+						island.publishMicrosSinceLog = 0;
 						island.ticksSinceLog = 0;
 					}
 				} else if (awake != island.loggedAwake) {
