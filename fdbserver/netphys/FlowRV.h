@@ -126,17 +126,14 @@ struct FlowRV {
 		uint64_t o = a - memBase;
 		return mem[o] | (mem[o + 1] << 8) | (mem[o + 2] << 16) | (uint32_t(mem[o + 3]) << 24);
 	}
+	// The guest is little-endian, so on a little-endian host a guest access is one copy.
+	static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "FlowRV copies guest words as host words");
 	uint64_t memRead(uint64_t a, int bytes) const {
-		uint64_t o = a - memBase, v = 0;
-		for (int i = 0; i < bytes; i++)
-			v |= (uint64_t)mem[o + i] << (8 * i);
+		uint64_t v = 0;
+		std::memcpy(&v, mem.data() + (a - memBase), (size_t)bytes);
 		return v;
 	}
-	void memWrite(uint64_t a, int bytes, uint64_t v) {
-		uint64_t o = a - memBase;
-		for (int i = 0; i < bytes; i++)
-			mem[o + i] = (uint8_t)(v >> (8 * i));
-	}
+	void memWrite(uint64_t a, int bytes, uint64_t v) { std::memcpy(mem.data() + (a - memBase), &v, (size_t)bytes); }
 	// ---- RV64F/D scalar floating point ---------------------------------------------------------------
 	// Canonical NaNs and the NaN-box marker for a single (an f32 whose host f-reg upper 32 bits are all 1s).
 	static constexpr uint64_t FP_SINGLE_BOX = 0xffffffff00000000ULL;
@@ -318,6 +315,34 @@ struct FlowRV {
 	}
 
 	// OP-FP (opcode 0x53): all F/D arithmetic, convert, compare, sign-inject, classify and move ops.
+	static bool branchTaken(uint32_t f3, int64_t a, int64_t b) {
+		switch (f3) {
+		case 0:
+			return a == b;
+		case 1:
+			return a != b;
+		case 4:
+			return a < b;
+		case 5:
+			return a >= b;
+		case 6:
+			return (uint64_t)a < (uint64_t)b;
+		case 7:
+			return (uint64_t)a >= (uint64_t)b;
+		default:
+			return false;
+		}
+	}
+	// One OP-FP instruction whose fields a translated block decoded once at load; the same path as stepWord.
+	StepR stepOpFpDecoded(uint32_t ins, uint32_t rd, uint32_t f3, uint32_t rs1, uint32_t rs2, uint32_t f7) {
+		StepR result = stepOpFp(ins, rd, f3, rs1, rs2, f7);
+		if (result != OK)
+			return result;
+		pc += 4;
+		x[0] = 0;
+		instrs++;
+		return OK;
+	}
 	StepR stepOpFp(uint32_t ins, uint32_t rd, uint32_t f3, uint32_t rs1, uint32_t rs2, uint32_t f7) {
 		uint32_t funct5 = f7 >> 2;
 		bool isDouble = (f7 & 1) != 0; // fmt: 00 single, 01 double
@@ -456,7 +481,11 @@ struct FlowRV {
 		uint32_t parcel = inArena(pc, 2) ? (uint32_t)memRead(pc, 2) : 0;
 		if ((parcel & 3) != 3)
 			return stepCompressed(parcel);
-		uint32_t ins = fetch(pc);
+		return stepWord(fetch(pc));
+	}
+	// Execute one 32-bit instruction at pc. Split from step() so a translated block (FlowRVKanren.h) runs the
+	// same semantics on its predecoded words without a second decoder.
+	StepR stepWord(uint32_t ins) {
 		uint32_t op = ins & 0x7f, rd = (ins >> 7) & 0x1f, f3 = (ins >> 12) & 7;
 		uint32_t rs1 = (ins >> 15) & 0x1f, rs2 = (ins >> 20) & 0x1f, f7 = (ins >> 25) & 0x7f;
 		int64_t a = x[rs1], b = x[rs2];
@@ -484,31 +513,10 @@ struct FlowRV {
 			x[rd] = pc + 4;
 			next = t;
 		} break;
-		case 0x63: {
-			bool tk = false;
-			switch (f3) {
-			case 0:
-				tk = (a == b);
-				break;
-			case 1:
-				tk = (a != b);
-				break;
-			case 4:
-				tk = (a < b);
-				break;
-			case 5:
-				tk = (a >= b);
-				break;
-			case 6:
-				tk = ((uint64_t)a < (uint64_t)b);
-				break;
-			case 7:
-				tk = ((uint64_t)a >= (uint64_t)b);
-				break;
-			}
-			if (tk)
+		case 0x63:
+			if (branchTaken(f3, a, b))
 				next = pc + immB;
-		} break;
+			break;
 		case 0x03: {
 			uint64_t ad = a + immI;
 			int w = (f3 & 3) == 0 ? 1 : (f3 & 3) == 1 ? 2 : (f3 & 3) == 2 ? 4 : 8; // LB/LH/LW/LD + U variants
@@ -1326,32 +1334,36 @@ struct FlowRV {
 				faulted = true;
 				return R_FAULT;
 			}
-			if (result == ECALL) {
-				uint64_t number = (uint64_t)x[17];
-				if (number == NETPHYS_TICK) {
-					// Suspend at the tick boundary: latch the buffers, leave pc on the ecall so resumeTick
-					// (called after the host fills the input) advances past it with the return value.
-					tickOutPtr = (uint64_t)x[10];
-					tickOutLen = (uint64_t)x[11];
-					tickInPtr = (uint64_t)x[12];
-					tickInCap = (uint64_t)x[13];
-					return R_TICK;
-				}
-				ecalls++;
-				foldHostFlags();
-				int64_t ret = syscall(number,
-				                      (uint64_t)x[10],
-				                      (uint64_t)x[11],
-				                      (uint64_t)x[12],
-				                      (uint64_t)x[13],
-				                      (uint64_t)x[14],
-				                      (uint64_t)x[15]);
-				discardHostFlags();
-				x[10] = ret;
-				pc += 4;
-			}
+			if (result == ECALL && serveEcall())
+				return R_TICK;
 		}
 		return R_EXIT;
+	}
+	// Serve the ecall at pc. A NETPHYS_TICK suspends: the buffers are latched and pc stays on the ecall so
+	// resumeTick (called after the host fills the input) advances past it; returns true. Any other number is
+	// a host syscall: served, its result in a0, pc stepped past; returns false.
+	bool serveEcall() {
+		uint64_t number = (uint64_t)x[17];
+		if (number == NETPHYS_TICK) {
+			tickOutPtr = (uint64_t)x[10];
+			tickOutLen = (uint64_t)x[11];
+			tickInPtr = (uint64_t)x[12];
+			tickInCap = (uint64_t)x[13];
+			return true;
+		}
+		ecalls++;
+		foldHostFlags();
+		int64_t ret = syscall(number,
+		                      (uint64_t)x[10],
+		                      (uint64_t)x[11],
+		                      (uint64_t)x[12],
+		                      (uint64_t)x[13],
+		                      (uint64_t)x[14],
+		                      (uint64_t)x[15]);
+		discardHostFlags();
+		x[10] = ret;
+		pc += 4;
+		return false;
 	}
 	// Resume the guest from a suspended NETPHYS_TICK: set its return value (committed-op byte count, or a
 	// negative to signal shutdown) and step past the ecall.

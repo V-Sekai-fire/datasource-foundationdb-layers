@@ -247,6 +247,31 @@ jobs:
         timeout-minutes: 10
         run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf holdsample
 
+      - name: flowrv_kanren_differential gate (the MuJoCo guest as microKanren rules, bit-identical to FlowRV)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: result-tools/bin/flowrv_kanren_differential resident-guest/mjc_world_guest.elf gate 300
+
+      - name: flowrv_kanren_differential control (a swapped branch and ADD-as-SUB in the rules must diverge)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: result-tools/bin/flowrv_kanren_differential resident-guest/mjc_world_guest.elf control 300
+
+      - name: Fetch the AVBD guest ELF (interactor-avbd-guest 3e103e4, pinned by sha256)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download avbd-guest-8418597 --repo V-Sekai-fire/interactor-avbd-guest --pattern cube-8418597.elf --dir avbd-guest
+          echo "9d279aa5d5b317e841441e7a0803a17117b3b5a15443d22fafe1351caec09a0e  avbd-guest/cube-8418597.elf" | sha256sum -c
+
+      - name: flowrv_kanren_differential AVBD gate and control
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          result-tools/bin/flowrv_kanren_differential avbd-guest/cube-8418597.elf gate 300
+          result-tools/bin/flowrv_kanren_differential avbd-guest/cube-8418597.elf control 300
+
       - name: resident_proof holdfeed (netphysd feeds each push as a sample; a ghost replays it and takes over)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
