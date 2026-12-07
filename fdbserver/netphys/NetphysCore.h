@@ -230,17 +230,16 @@ struct CubeAuthority {
  * thrower keeps no authority over it. A commit reports the controls and the clock it wrote through
  * r_committed, so netphysd keeps the rows without reading them back.
  */
-template <class Txn>
-typename Txn::template Result<int> rebacApply(Txn& p_txn,
-                                              uint32_t p_zone,
-                                              uint32_t p_gid,
+template <class Txn, class KeyOf>
+typename Txn::template Result<int> rebacApplyKeyed(Txn& p_txn,
+                                                   KeyOf p_keyOf,
                                               uint32_t p_player,
                                               int p_action,
                                               CubeAuthority* r_committed = nullptr) {
 	try {
-		std::optional<ByteString> holds = co_await p_txn.get(detail::authKey(9, p_zone, p_gid));
-		std::optional<ByteString> owner = co_await p_txn.get(detail::authKey(4, p_zone, p_gid));
-		std::optional<ByteString> clock = co_await p_txn.get(detail::authKey(5, p_zone, p_gid));
+		std::optional<ByteString> holds = co_await p_txn.get(p_keyOf(9));
+		std::optional<ByteString> owner = co_await p_txn.get(p_keyOf(4));
+		std::optional<ByteString> clock = co_await p_txn.get(p_keyOf(5));
 		uint64_t clockValue = clock.has_value() ? detail::bigEndianU64(*clock) : 0;
 		uint32_t controller = owner.has_value() ? detail::bigEndianU32(*owner) : 0;
 		bool blocked = holds.has_value() && detail::bigEndianU32(*holds) != p_player; // held by another
@@ -249,24 +248,24 @@ typename Txn::template Result<int> rebacApply(Txn& p_txn,
 				co_return OUT_DENIED;
 			}
 			if (p_action == ACTION_GRAB) {
-				p_txn.set(detail::authKey(9, p_zone, p_gid), detail::valueU32(p_player));
+				p_txn.set(p_keyOf(9), detail::valueU32(p_player));
 			}
-			p_txn.set(detail::authKey(4, p_zone, p_gid), detail::valueU32(p_player)); // a grab takes controls too
+			p_txn.set(p_keyOf(4), detail::valueU32(p_player)); // a grab takes controls too
 			controller = p_player;
 		} else if (p_action == ACTION_STATE) {
 			if (controller != p_player) {
 				co_return OUT_DENIED;
 			}
-			p_txn.set(detail::authKey(2, p_zone, p_gid), detail::valueU32(p_player)); // stand-in transform
+			p_txn.set(p_keyOf(2), detail::valueU32(p_player)); // stand-in transform
 		} else { // RELEASE
 			if (!(holds.has_value() && detail::bigEndianU32(*holds) == p_player)) {
 				co_return OUT_DENIED;
 			}
-			p_txn.clear(detail::authKey(9, p_zone, p_gid));
-			p_txn.clear(detail::authKey(4, p_zone, p_gid)); // the controls go with the hold
+			p_txn.clear(p_keyOf(9));
+			p_txn.clear(p_keyOf(4)); // the controls go with the hold
 			controller = 0;
 		}
-		p_txn.set(detail::authKey(5, p_zone, p_gid), detail::valueU64(clockValue + 1));
+		p_txn.set(p_keyOf(5), detail::valueU64(clockValue + 1));
 		co_await p_txn.commit();
 		if (r_committed != nullptr) {
 			*r_committed = CubeAuthority{ controller, clockValue + 1 };
@@ -278,6 +277,18 @@ typename Txn::template Result<int> rebacApply(Txn& p_txn,
 		}
 		co_return OUT_ERR;
 	}
+}
+
+template <class Txn>
+typename Txn::template Result<int> rebacApply(Txn& p_txn,
+                                              uint32_t p_zone,
+                                              uint32_t p_gid,
+                                              uint32_t p_player,
+                                              int p_action,
+                                              CubeAuthority* r_committed = nullptr) {
+	co_return co_await rebacApplyKeyed(
+	    p_txn, [p_zone, p_gid](uint8_t p_tag) { return detail::authKey(p_tag, p_zone, p_gid); }, p_player, p_action,
+	    r_committed);
 }
 
 // One browser peer: its fz_quic engine, keyed in the demux map by (ip,port). Prod uses the real
