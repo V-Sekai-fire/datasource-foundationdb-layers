@@ -476,6 +476,7 @@
         "lease_differential"
         "merge_differential"
         "route_differential"
+        "proximity_differential"
         "ghost_differential"
         "throw_across_proof"
         "ghost_replay_proof"

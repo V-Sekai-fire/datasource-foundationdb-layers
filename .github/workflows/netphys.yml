@@ -141,6 +141,9 @@ jobs:
       - name: route_differential
         run: result-tools/bin/route_differential
 
+      - name: proximity_differential
+        run: result-tools/bin/proximity_differential
+
       - name: ghost_differential
         run: result-tools/bin/ghost_differential
 
