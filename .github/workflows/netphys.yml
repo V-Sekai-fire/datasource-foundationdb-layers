@@ -99,6 +99,12 @@ jobs:
           if [ "$status" -eq 0 ]; then echo "control: lease mode without a node id exited 0"; exit 1; fi
           grep -q 'netphysd: lease mode (NETPHYSD_LEASE=1) needs a node id' control.log
 
+      # seed links libfdb_c like netphysd, so it builds here, where libfdb_c is already in the store.
+      - name: Build the seeder (.#seed) and start it
+        run: |
+          nix build --print-build-logs '.#seed' -o result-seed
+          bash .github/scripts/check_binary_starts.sh result-seed/bin/seed
+
   netphys-tools:
     name: netphys-tools
     runs-on: ubuntu-24.04
@@ -183,20 +189,12 @@ jobs:
       - name: server_gauges_proof control (a dropped step max is caught; a node with no grant sends nothing)
         run: result-tools/bin/server_gauges_proof control
 
-      - name: Build the bring-up binaries (.#seed, .#netphys-wtclient) and start each
+      # .#seed links libfdb_c, so it builds in netphysd-seal beside netphysd. Here nothing needs libfdb_c: on a
+      # cache miss this job used to build it from scratch for 15-24 minutes.
+      - name: Build the bring-up client (.#netphys-wtclient) and start it
         run: |
-          nix build --print-build-logs '.#seed' -o result-seed
           nix build --print-build-logs '.#netphys-wtclient' -o result-wtclient
-          # Neither binary has a --help; run each bare. A cluster or server that is absent makes it exit or
-          # time out, which is fine. 126 and 127 mean the binary or one of its libraries does not load.
-          for binary in result-seed/bin/seed result-wtclient/bin/netphys_wtclient; do
-            readelf -d "$binary" | grep -E 'NEEDED|RUNPATH'
-            if LD_TRACE_LOADED_OBJECTS=1 "$binary" | grep -q 'not found'; then exit 1; fi
-            status=0
-            timeout 20 "$binary" </dev/null >/dev/null 2>&1 || status=$?
-            echo "$binary exited with $status"
-            if [ "$status" = 126 ] || [ "$status" = 127 ]; then exit 1; fi
-          done
+          bash .github/scripts/check_binary_starts.sh result-wtclient/bin/netphys_wtclient
 
       - name: Build the load client (.#netphys-loadclient)
         run: nix build --print-build-logs '.#netphys-loadclient' -o result-loadclient
