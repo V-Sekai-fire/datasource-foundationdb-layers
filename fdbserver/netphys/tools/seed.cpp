@@ -134,6 +134,7 @@ int main(int argc, char** argv) {
 				setKV(tr, write.first, write.second);
 			for (auto const& write : netphys::metricsSinkGrantWrites(node))
 				setKV(tr, write.first, write.second);
+			return fdb_error_t(0);
 		});
 		printf("seeded metrics sink: url and %zu resource attributes:", sink.resource.size());
 		for (auto const& attribute : sink.resource)
@@ -315,6 +316,7 @@ int main(int argc, char** argv) {
 					setKV(tr, netphys::store::rowKey(row), netphys::store::rowValue(row));
 				}
 			}
+			return fdb_error_t(0);
 		});
 		for (auto const& [zone, places] : scenes)
 			printf("seeded scene: %zu places on zone %u\n", places.size(), zone);

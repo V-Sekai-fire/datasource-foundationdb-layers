@@ -1376,7 +1376,7 @@ int main(int argc, char** argv) {
 		FDBTransaction* pub = freshTxn();
 		FdbCTxn pubTxn{ pub };
 		CTask<bool> publish = netphys::nodeEndpointPublish(pubTxn, nodeId, netphys::ByteView(endpoint));
-		bool ok = runToCompletion(loop, epollFd, publish, false);
+		bool ok = runToCompletion(loop, publish, false);
 		fdb_transaction_destroy(pub);
 		if (ok) {
 			std::fprintf(stderr,
