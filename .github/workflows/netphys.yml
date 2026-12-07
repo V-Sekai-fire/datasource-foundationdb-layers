@@ -168,6 +168,9 @@ jobs:
       - name: store_catalog_differential (the store v1 catalog against the spec's rows corpus)
         run: result-tools/bin/store_catalog_differential fdbserver/netphys/tools/store-rows-v1.txt
 
+      - name: casync_programs_differential (the casync chunker and caibx against the spec's programs corpus)
+        run: result-tools/bin/casync_programs_differential fdbserver/netphys/tools/store-programs-v1.txt
+
       - name: flowrv_differential corpus (FP ops and fflags/frm/fcsr access against the reference interpreter)
         run: result-tools/bin/flowrv_differential corpus 20000
 

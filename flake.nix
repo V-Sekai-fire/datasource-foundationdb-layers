@@ -487,6 +487,7 @@
         "predict_differential"
         "store_tuple_differential"
         "store_catalog_differential"
+        "casync_programs_differential"
         "flowrv_differential"
         "flowrv_kanren_differential"
         "drive_spin_proof"
