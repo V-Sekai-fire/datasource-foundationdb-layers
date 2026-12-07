@@ -32,6 +32,7 @@
 #include "fdbserver/netphys/NetphysMerge.h" // Stage D: the predictive merge/split broad-phase (pure)
 #include "fdbserver/netphys/NetphysMorton.h" // Stage F: the Z-order island placement key
 #include "fdbserver/netphys/NetphysRoute.h" // Stage F: node-endpoint + placement directory reads
+#include "fdbserver/netphys/NetphysScene.h"
 #include "fdbserver/netphys/NetphysMetricsPost.h"
 #include "fdbserver/netphys/NetphysServerGauges.h"
 #include "fdbserver/netphys/NetphysSnapshot.h"
@@ -607,6 +608,8 @@ struct Island {
 	netphys::NetphysCore<FdbCTxn> core;
 	uint32_t zone = 0;
 	uint32_t cubeCount = 16;
+	// The island's start world from its scene_place rows (NetphysScene.h); empty keeps the guest's default.
+	std::vector<netphys::scene::Place> scene;
 
 	// Resident per-tick state, lifted verbatim from the single-world loop locals. Committed authority
 	// inputs accumulate in pendingOps between ticks (in commit order); held tracks each grabbed cube's
@@ -679,6 +682,26 @@ struct Ghost {
 };
 
 } // namespace
+
+// The ops that start an island in its scene: RESET to the scene's cube count, then a PLACE per cube.
+static std::vector<netphys::WorldOp> sceneResetOps(std::vector<netphys::scene::Place> const& p_places) {
+	std::vector<netphys::WorldOp> ops(1);
+	ops[0].opcode = netphys::WORLD_RESET;
+	ops[0].p[0] = (double)p_places.size();
+	for (netphys::scene::Place const& place : p_places) {
+		netphys::WorldOp op;
+		op.opcode = netphys::WORLD_PLACE;
+		op.gid = place.gid;
+		for (int axis = 0; axis < 3; axis++) {
+			op.p[axis] = (double)place.micrometres[axis] / 1.0e6;
+		}
+		for (int component = 0; component < 4; component++) {
+			op.p[3 + component] = place.quat[component];
+		}
+		ops.push_back(op);
+	}
+	return ops;
+}
 
 int main(int argc, char** argv) {
 	(void)argc;
@@ -999,6 +1022,11 @@ int main(int argc, char** argv) {
 		                     (uint64_t)8e9);
 		FDBTransaction* t = freshTxn();
 		FdbCTxn txn{ t };
+		CTask<std::vector<netphys::scene::Place>> sceneRows = netphys::scene::readScene(txn, z);
+		island.scene = runToCompletion(loop, sceneRows, std::vector<netphys::scene::Place>{});
+		if (!island.scene.empty()) {
+			island.cubeCount = (uint32_t)island.scene.size();
+		}
 		CTask<std::vector<netphys::CubeAuthority>> rows = netphys::readCubeAuthority(txn, z, island.cubeCount);
 		island.authority = runToCompletion(loop, rows, std::vector<netphys::CubeAuthority>(island.cubeCount));
 		fdb_transaction_destroy(t);
@@ -1025,6 +1053,10 @@ int main(int argc, char** argv) {
 		CTask<bool> begin = island.core.beginResidentWorld(txn);
 		island.worldUp = runToCompletion(loop, begin, false);
 		fdb_transaction_destroy(t);
+		if (island.worldUp && !island.scene.empty()) {
+			std::vector<netphys::WorldOp> start = sceneResetOps(island.scene);
+			island.pendingOps.insert(island.pendingOps.end(), start.begin(), start.end());
+		}
 		island.chain = netphys::IslandTickChain{ epoch, tick, std::nullopt };
 		island.lastSimTickUs = ioDriver.now_us() - netphys::TICK_PERIOD_US; // fire the first sim tick promptly
 		std::fprintf(stderr,
@@ -1880,12 +1912,17 @@ int main(int argc, char** argv) {
 					netphys::WorldOp worldOp;
 					worldOp.gid = rgid;
 					switch (rawAction) {
-					case 4: // RESET
-						worldOp.opcode = netphys::WORLD_RESET;
-						worldOp.p[0] = island.cubeCount;
-						worldOp.p[1] = 0;
+					case 4: // RESET: back to the island's scene, or to the guest's default world without one
 						island.held.clear();
-						island.pendingOps.push_back(worldOp);
+						if (island.scene.empty()) {
+							worldOp.opcode = netphys::WORLD_RESET;
+							worldOp.p[0] = island.cubeCount;
+							worldOp.p[1] = 0;
+							island.pendingOps.push_back(worldOp);
+						} else {
+							std::vector<netphys::WorldOp> start = sceneResetOps(island.scene);
+							island.pendingOps.insert(island.pendingOps.end(), start.begin(), start.end());
+						}
 						break;
 					case 0: // GRAB
 					case 1: { // TAKE: begin velocity-limited hand tracking from the cube's current pose
