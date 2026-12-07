@@ -216,6 +216,11 @@ add_executable(scene_rows_proof tools/scene_rows_proof.cpp)
 target_include_directories(scene_rows_proof PRIVATE ${CMAKE_SOURCE_DIR})
 set_target_properties(scene_rows_proof PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
+# ---- silent_island_proof: when a sleeping island goes silent (NetphysSilent.h) -------------------------
+add_executable(silent_island_proof tools/silent_island_proof.cpp)
+target_include_directories(silent_island_proof PRIVATE ${CMAKE_SOURCE_DIR})
+set_target_properties(silent_island_proof PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
 # ---- seed: the local-cluster seeder (a bring-up helper, NOT deployed) ---------------------------
 # Writes the content-addressed guest ELF asset relation + the initial cube world + the REBAC facts into
 # a fresh local cluster over libfdb_c (the sealed seam), so run_local.sh can bring the world up without

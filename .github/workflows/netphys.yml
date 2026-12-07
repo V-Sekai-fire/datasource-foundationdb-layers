@@ -147,6 +147,9 @@ jobs:
       - name: scene_rows_proof
         run: result-tools/bin/scene_rows_proof
 
+      - name: silent_island_proof
+        run: result-tools/bin/silent_island_proof
+
       - name: ghost_differential
         run: result-tools/bin/ghost_differential
 
