@@ -31,6 +31,8 @@
 #include <limits>
 #include <string>
 #include <vector>
+#include <new>
+#include <sys/mman.h>
 
 // The scalar float path honors the instruction/fcsr rounding mode via the host FP environment, so the
 // compiler must not contract or reorder FP ops across the fesetround calls (carve: FlowRVStore.cpp:28).
@@ -38,11 +40,80 @@
 
 namespace netphys {
 
+// The guest arena: zero-filled memory whose pages the OS supplies on first touch. A std::vector assigned
+// with zeros writes every byte, so each island's 256 MiB headroom was resident whether the guest used it
+// or not (4 islands: 1 GiB of RSS on a node whose guests touch a few MiB). An anonymous private mapping
+// reads as zeros and costs memory only for the pages the guest writes. Copies are deep.
+class GuestArena {
+public:
+	GuestArena() = default;
+	GuestArena(const GuestArena& p_other) { copyFrom(p_other); }
+	GuestArena(GuestArena&& p_other) noexcept : bytes(p_other.bytes), count(p_other.count) {
+		p_other.bytes = nullptr;
+		p_other.count = 0;
+	}
+	GuestArena& operator=(const GuestArena& p_other) {
+		if (this != &p_other) {
+			release();
+			copyFrom(p_other);
+		}
+		return *this;
+	}
+	GuestArena& operator=(GuestArena&& p_other) noexcept {
+		if (this != &p_other) {
+			release();
+			bytes = p_other.bytes;
+			count = p_other.count;
+			p_other.bytes = nullptr;
+			p_other.count = 0;
+		}
+		return *this;
+	}
+	~GuestArena() { release(); }
+
+	// Same contract as std::vector<uint8_t>::assign(p_size, 0): p_size zero bytes.
+	void assign(size_t p_size, uint8_t p_value) {
+		release();
+		if (p_size == 0)
+			return;
+		void* mapped = mmap(nullptr, p_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+		if (mapped == MAP_FAILED)
+			throw std::bad_alloc();
+		bytes = static_cast<uint8_t*>(mapped);
+		count = p_size;
+		if (p_value != 0)
+			std::memset(bytes, p_value, p_size);
+	}
+	uint8_t* data() { return bytes; }
+	const uint8_t* data() const { return bytes; }
+	size_t size() const { return count; }
+	uint8_t* begin() { return bytes; }
+	uint8_t* end() { return bytes + count; }
+	uint8_t& operator[](size_t p_index) { return bytes[p_index]; }
+	const uint8_t& operator[](size_t p_index) const { return bytes[p_index]; }
+
+private:
+	void release() {
+		if (bytes != nullptr)
+			munmap(bytes, count);
+		bytes = nullptr;
+		count = 0;
+	}
+	void copyFrom(const GuestArena& p_other) {
+		if (p_other.count == 0)
+			return;
+		assign(p_other.count, 0);
+		std::memcpy(bytes, p_other.bytes, p_other.count);
+	}
+	uint8_t* bytes = nullptr;
+	size_t count = 0;
+};
+
 struct FlowRV {
 	enum StepR { OK, ECALL, HALT };
 
 	// ---- interpreter state (carve: FlowRVStore.cpp:35-46) ------------------------------------------
-	std::vector<uint8_t> mem; // flat guest arena from memBase: PT_LOAD image, then stack/brk/mmap
+	GuestArena mem; // flat guest arena from memBase: PT_LOAD image, then stack/brk/mmap
 	uint64_t memBase = 0, entry = 0;
 	int64_t x[32] = {};
 	uint64_t fpr[32] = {}; // RV64F/D: FLEN=64 raw bits, f32 NaN-boxed in the high 32
