@@ -1,7 +1,7 @@
 name: Cache the flake in Cachix
 
 # Builds the core flake outputs on every push to main and pushes the store paths
-# to the Cachix binary cache (CACHIX_TOKEN, a write token for the `datasource-foundationdb`
+# to the Cachix binary cache (CACHIX_AUTH_TOKEN, a write token for the `v-sekai-fire`
 # cache) so later runs substitute them instead of recompiling.
 #
 # Nix is installed with cachix/install-nix-action; the Cachix store is added as a
@@ -44,10 +44,8 @@ jobs:
       - name: Cachix binary cache
         uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
-          name: datasource-foundationdb
-          authToken: ${{ secrets.CACHIX_TOKEN }}
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
       - name: Build the core flake outputs
         run: nix build --print-build-logs '.#fdbserver' '.#fdbcli' '.#libfdb_c' -o result
-        # The result symlinks are the store paths that Cachix pushes; nothing is written to
-        # disk in the runner's checkout, only the Nix store.
